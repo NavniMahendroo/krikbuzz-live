@@ -1,0 +1,89 @@
+import cors from 'cors'
+import express from 'express'
+import helmet from 'helmet'
+import { checkDatabaseReady } from './db/connection.js'
+import { getMigrationStatus } from './db/migrate.js'
+
+/**
+ * Create and configure the Express application.
+ * Keeps mandatory API contracts exact:
+ * - GET /api/health -> exactly { "status": "ok" }
+ * - GET /api/ready  -> database readiness & migration status
+ */
+export function createApp({ db, config }) {
+  const app = express()
+
+  app.disable('x-powered-by')
+  app.use(helmet())
+
+  if (config.isProduction) {
+    // Single Render Web Service serves frontend, API, and WebSockets same-origin.
+    app.use(cors({ origin: false }))
+  } else {
+    app.use(
+      cors({
+        origin: config.clientOrigin,
+        credentials: true,
+      }),
+    )
+  }
+
+  app.use(express.json({ limit: '100kb' }))
+
+  // Mandatory competition health contract: exact payload {"status":"ok"}
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ status: 'ok' })
+  })
+
+  // Separate readiness endpoint verifying SQLite connectivity and migrations
+  app.get('/api/ready', (_req, res) => {
+    try {
+      const dbStatus = checkDatabaseReady(db)
+      const migrationStatus = getMigrationStatus(db)
+      const isReady = dbStatus.ok && migrationStatus.appliedCount > 0
+
+      res.status(isReady ? 200 : 503).json({
+        status: isReady ? 'ready' : 'not_ready',
+        database: dbStatus,
+        migrations: migrationStatus,
+        environment: config.nodeEnv,
+      })
+    } catch (err) {
+      res.status(503).json({
+        status: 'not_ready',
+        error: err.message,
+      })
+    }
+  })
+
+  // 404 for unknown API routes
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      error: 'Not Found',
+      message: `No API route matches ${req.method} ${req.originalUrl}`,
+    })
+  })
+
+  // Centralized error handler (including malformed JSON body errors)
+  app.use((err, _req, res, _next) => {
+    if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+      res.status(400).json({
+        error: 'Bad Request',
+        message: 'Invalid JSON request body.',
+      })
+      return
+    }
+
+    const status = Number.isInteger(err.status) && err.status >= 400 ? err.status : 500
+    const payload = {
+      error: status >= 500 ? 'Internal Server Error' : err.name || 'Request Error',
+      message:
+        config.isProduction && status >= 500
+          ? 'An unexpected server error occurred.'
+          : err.message || 'An unexpected server error occurred.',
+    }
+    res.status(status).json(payload)
+  })
+
+  return app
+}
