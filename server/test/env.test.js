@@ -62,4 +62,62 @@ describe('parseEnv configuration validation', () => {
       /ADMIN_EMAIL/,
     )
   })
+
+  it('rejects invalid ADMIN_EMAIL format', () => {
+    assert.throws(
+      () =>
+        parseEnv({
+          NODE_ENV: 'development',
+          ADMIN_EMAIL: 'not-an-email',
+          ADMIN_PASSWORD: 'valid-password-123',
+        }),
+      /ADMIN_EMAIL/,
+    )
+  })
+
+  it('rejects ADMIN_PASSWORD exceeding bcrypt 72-byte UTF-8 limit', () => {
+    assert.throws(
+      () =>
+        parseEnv({
+          NODE_ENV: 'development',
+          ADMIN_EMAIL: 'admin@example.com',
+          ADMIN_PASSWORD: 'a'.repeat(73),
+        }),
+      /72 bytes/,
+    )
+  })
+
+  it('rejects short JWT_SECRET when explicitly provided in development', () => {
+    assert.throws(
+      () =>
+        parseEnv({
+          NODE_ENV: 'development',
+          JWT_SECRET: 'short-secret',
+        }),
+      /JWT_SECRET/,
+    )
+  })
+
+  it('defaults JWT_EXPIRES_IN to 24h and accepts valid compact durations', () => {
+    const defaultCfg = parseEnv({ NODE_ENV: 'development' })
+    assert.equal(defaultCfg.jwtExpiresIn, '24h')
+
+    for (const value of ['15m', '1h', '24h', '7d']) {
+      const cfg = parseEnv({ NODE_ENV: 'development', JWT_EXPIRES_IN: value })
+      assert.equal(cfg.jwtExpiresIn, value)
+    }
+  })
+
+  it('rejects invalid JWT_EXPIRES_IN values including empty string', () => {
+    for (const value of ['0h', 'abc', '24hours', '']) {
+      assert.throws(
+        () =>
+          parseEnv({
+            NODE_ENV: 'development',
+            JWT_EXPIRES_IN: value,
+          }),
+        /JWT_EXPIRES_IN/,
+      )
+    }
+  })
 })

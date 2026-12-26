@@ -3,6 +3,7 @@ import { createApp } from './app.js'
 import { loadConfig } from './config/env.js'
 import { openDatabase } from './db/connection.js'
 import { runMigrations } from './db/migrate.js'
+import { provisionAdmin } from './services/adminProvisioner.js'
 
 const HOST = '0.0.0.0'
 const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -93,41 +94,46 @@ function shutdown(signal) {
 process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))
 
-try {
-  const config = loadConfig()
-  db = openDatabase(config.databasePath)
-  const migrationResult = runMigrations(db)
-  const app = createApp({ db, config })
+async function start() {
+  try {
+    const config = loadConfig()
+    db = openDatabase(config.databasePath)
+    const migrationResult = runMigrations(db)
+    await provisionAdmin(db, config.adminBootstrap)
+    const app = createApp({ db, config })
 
-  server = http.createServer(app)
+    server = http.createServer(app)
 
-  server.on('error', (err) => {
-    if (shuttingDown) {
-      console.error(
+    server.on('error', (err) => {
+      if (shuttingDown) {
+        console.error(
+          JSON.stringify({
+            event: 'server_error_during_shutdown',
+            code: err?.code ?? null,
+            message: err.message,
+          }),
+        )
+        return
+      }
+      handleStartupFailure('server_error', err)
+    })
+
+    server.listen(config.port, HOST, () => {
+      console.log(
         JSON.stringify({
-          event: 'server_error_during_shutdown',
-          code: err?.code ?? null,
-          message: err.message,
+          event: 'server_started',
+          host: HOST,
+          port: config.port,
+          nodeEnv: config.nodeEnv,
+          databasePath: config.databasePath,
+          migrationVersion: migrationResult.currentVersion,
+          geminiConfigured: Boolean(config.geminiApiKey),
         }),
       )
-      return
-    }
-    handleStartupFailure('server_error', err)
-  })
-
-  server.listen(config.port, HOST, () => {
-    console.log(
-      JSON.stringify({
-        event: 'server_started',
-        host: HOST,
-        port: config.port,
-        nodeEnv: config.nodeEnv,
-        databasePath: config.databasePath,
-        migrationVersion: migrationResult.currentVersion,
-        geminiConfigured: Boolean(config.geminiApiKey),
-      }),
-    )
-  })
-} catch (err) {
-  handleStartupFailure('startup_failed', err)
+    })
+  } catch (err) {
+    handleStartupFailure('startup_failed', err)
+  }
 }
+
+start()

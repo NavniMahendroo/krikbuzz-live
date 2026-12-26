@@ -3,6 +3,9 @@ import express from 'express'
 import helmet from 'helmet'
 import { checkDatabaseReady } from './db/connection.js'
 import { getMigrationStatus } from './db/migrate.js'
+import { createAuthMiddleware } from './middleware/auth.js'
+import { createAuthRouter } from './routes/authRoutes.js'
+import { resolveJwtSecret } from './services/authService.js'
 
 /**
  * Create and configure the Express application.
@@ -10,8 +13,12 @@ import { getMigrationStatus } from './db/migrate.js'
  * - GET /api/health -> exactly { "status": "ok" }
  * - GET /api/ready  -> database readiness & migration status
  */
-export function createApp({ db, config }) {
+export function createApp({ db, config, options = {} }) {
   const app = express()
+  const { secret: jwtSecret } = resolveJwtSecret(config)
+  const { requireAuth, requireRole } = createAuthMiddleware({ db, jwtSecret })
+
+  app.locals.auth = { requireAuth, requireRole }
 
   app.disable('x-powered-by')
   app.use(helmet())
@@ -55,6 +62,23 @@ export function createApp({ db, config }) {
       })
     }
   })
+
+  // Authentication routes (/api/auth/signup, /login, /me, /logout)
+  app.use(
+    '/api/auth',
+    createAuthRouter({
+      db,
+      jwtSecret,
+      jwtExpiresIn: config.jwtExpiresIn,
+      requireAuth,
+      options: options.auth,
+    }),
+  )
+
+  // Allow test suites or future milestones to register extra routes before 404
+  if (typeof options.registerRoutes === 'function') {
+    options.registerRoutes(app, { requireAuth, requireRole })
+  }
 
   // 404 for unknown API routes
   app.use('/api', (req, res) => {

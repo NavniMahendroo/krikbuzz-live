@@ -19,6 +19,8 @@ const emptyToUndefined = (val) => {
   return val
 }
 
+const JWT_EXPIRES_IN_PATTERN = /^[1-9]\d*[smhd]$/
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -32,9 +34,28 @@ const envSchema = z
       z.string().min(1).default('http://localhost:5173'),
     ),
     JWT_SECRET: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
-    JWT_EXPIRES_IN: z.preprocess(emptyToUndefined, z.string().min(1).default('24h')),
-    ADMIN_EMAIL: z.preprocess(emptyToUndefined, z.string().min(3).optional()),
-    ADMIN_PASSWORD: z.preprocess(emptyToUndefined, z.string().min(8).optional()),
+    JWT_EXPIRES_IN: z
+      .string()
+      .regex(
+        JWT_EXPIRES_IN_PATTERN,
+        'JWT_EXPIRES_IN must be a positive integer followed by s, m, h, or d (e.g. 15m, 1h, 24h, 7d).',
+      )
+      .default('24h'),
+    ADMIN_EMAIL: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().toLowerCase().pipe(z.email('ADMIN_EMAIL must be a valid email address.')).optional(),
+    ),
+    ADMIN_PASSWORD: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .min(8, 'ADMIN_PASSWORD must be at least 8 characters long.')
+        .refine(
+          (val) => Buffer.byteLength(val, 'utf8') <= 72,
+          'ADMIN_PASSWORD must be at most 72 bytes in UTF-8.',
+        )
+        .optional(),
+    ),
     ADMIN_NAME: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
     GEMINI_API_KEY: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
     GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
@@ -56,6 +77,12 @@ const envSchema = z
             'DATABASE_PATH must be an absolute path in production (e.g. /var/data/krikbuzz.sqlite on a Render Persistent Disk).',
         })
       }
+    } else if (data.JWT_SECRET && data.JWT_SECRET.length < 16) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_SECRET'],
+        message: 'JWT_SECRET must be at least 16 characters long when provided.',
+      })
     }
 
     const hasAdminEmail = Boolean(data.ADMIN_EMAIL)
