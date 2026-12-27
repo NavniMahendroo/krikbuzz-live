@@ -6,6 +6,10 @@ import { getMigrationStatus } from './db/migrate.js'
 import { createAuthMiddleware } from './middleware/auth.js'
 import { createAuthRouter } from './routes/authRoutes.js'
 import { createMatchRouter } from './routes/matchRoutes.js'
+import {
+  createLeaderboardRouter,
+  createMatchPredictionRouter,
+} from './routes/predictionRoutes.js'
 import { resolveJwtSecret } from './services/authService.js'
 import { createMatchEventBus } from './services/matchEventBus.js'
 import { createWsTicketService } from './services/wsTicketService.js'
@@ -91,6 +95,26 @@ export function createApp({ db, config, options = {} }) {
     createMatchRouter({
       db,
       matchEventBus,
+      requireAuth,
+      requireRole,
+    }),
+  )
+
+  // Over-run prediction routes (/api/matches/:id/predictions, /:id/predictions/me)
+  app.use(
+    '/api/matches',
+    createMatchPredictionRouter({
+      db,
+      requireAuth,
+      requireRole,
+    }),
+  )
+
+  // Leaderboard & streak routes (/api/leaderboard, /api/leaderboard/me)
+  app.use(
+    '/api/leaderboard',
+    createLeaderboardRouter({
+      db,
       requireAuth,
       requireRole,
     }),

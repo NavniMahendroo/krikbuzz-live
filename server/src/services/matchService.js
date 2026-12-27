@@ -1,4 +1,9 @@
 import {
+  lockOverPredictionsInTx,
+  settleCompletedOverInTx,
+  voidRemainingInningsPredictionsInTx,
+} from './predictionService.js'
+import {
   WICKET_KINDS,
   computeInningsScoreboard,
   computeMatchScoreboard,
@@ -644,6 +649,76 @@ export function recordDeliveryInTx(db, matchId, input = {}, options = {}) {
     },
   ]
 
+  const insertMatchEvent = db.prepare(
+    `INSERT INTO match_events (match_id, seq, event_type, payload_json, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  )
+
+  const appendEvent = (eventType, payload) => {
+    latestSeq += 1
+    insertMatchEvent.run(matchId, latestSeq, eventType, JSON.stringify(payload), timestamp)
+    pendingEvents.push({
+      matchId,
+      seq: latestSeq,
+      eventType,
+      payload,
+      createdAt: timestamp,
+    })
+  }
+
+  // Lock pending predictions on the first delivery of an over (including illegal deliveries)
+  if (deliveryIndex === 1) {
+    const { lockedCount } = lockOverPredictionsInTx(db, {
+      matchId,
+      inningsNumber: activeInnings.innings_number,
+      overNumber,
+      timestamp,
+    })
+    if (lockedCount > 0) {
+      appendEvent('predictions_locked', {
+        matchId,
+        inningsNumber: activeInnings.innings_number,
+        overNumber,
+        lockedCount,
+      })
+    }
+  }
+
+  // Settle completed (6 legal ball) overs BEFORE evaluating innings/match transition
+  const overStats = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(is_legal_ball), 0) AS legal_balls,
+         COALESCE(SUM(runs_batter + runs_extras), 0) AS actual_runs
+       FROM deliveries
+       WHERE match_id = ? AND innings_number = ? AND over_number = ?`,
+    )
+    .get(matchId, activeInnings.innings_number, overNumber)
+
+  if (overStats.legal_balls === 6) {
+    const settled = settleCompletedOverInTx(db, {
+      matchId,
+      inningsNumber: activeInnings.innings_number,
+      overNumber,
+      actualRuns: overStats.actual_runs,
+      timestamp,
+    })
+    if (settled.settledCount > 0) {
+      appendEvent('over_settled', {
+        matchId,
+        inningsNumber: activeInnings.innings_number,
+        overNumber,
+        actualRuns: settled.actualRuns,
+        actualBucket: settled.actualBucket,
+        settledCount: settled.settledCount,
+        exactCount: settled.exactCount,
+        adjacentCount: settled.adjacentCount,
+        missCount: settled.missCount,
+        leaderboardChanged: true,
+      })
+    }
+  }
+
   // Evaluate innings / match completion transitions
   const transition = evaluateMatchTransition({
     match,
@@ -652,7 +727,6 @@ export function recordDeliveryInTx(db, matchId, input = {}, options = {}) {
   })
 
   if (transition?.type === 'innings_change') {
-    latestSeq += 1
     db.prepare(
       `UPDATE innings SET status = 'completed', ended_at = ?
        WHERE match_id = ? AND innings_number = 1`,
@@ -662,61 +736,63 @@ export function recordDeliveryInTx(db, matchId, input = {}, options = {}) {
        WHERE match_id = ? AND innings_number = 2`,
     ).run(transition.targetRuns, timestamp, matchId)
     db.prepare(
-      `UPDATE matches SET current_innings = 2, target_runs = ?, last_event_seq = ?, updated_at = ?
-       WHERE id = ?`,
-    ).run(transition.targetRuns, latestSeq, timestamp, matchId)
+      `UPDATE matches SET current_innings = 2, target_runs = ? WHERE id = ?`,
+    ).run(transition.targetRuns, matchId)
 
-    const transitionPayload = {
+    appendEvent('innings_change', {
       matchId,
       completedInnings: 1,
       nextInnings: 2,
       targetRuns: transition.targetRuns,
-    }
-    db.prepare(
-      `INSERT INTO match_events (match_id, seq, event_type, payload_json, created_at)
-       VALUES (?, ?, 'innings_change', ?, ?)`,
-    ).run(matchId, latestSeq, JSON.stringify(transitionPayload), timestamp)
-    pendingEvents.push({
-      matchId,
-      seq: latestSeq,
-      eventType: 'innings_change',
-      payload: transitionPayload,
-      createdAt: timestamp,
     })
+
+    const { voidedCount } = voidRemainingInningsPredictionsInTx(db, {
+      matchId,
+      inningsNumber: 1,
+      timestamp,
+    })
+    if (voidedCount > 0) {
+      appendEvent('predictions_voided', {
+        matchId,
+        inningsNumber: 1,
+        voidedCount,
+      })
+    }
   } else if (transition?.type === 'match_completed') {
-    latestSeq += 1
     db.prepare(
       `UPDATE innings SET status = 'completed', ended_at = ?
        WHERE match_id = ? AND innings_number = 2`,
     ).run(timestamp, matchId)
     db.prepare(
       `UPDATE matches
-       SET status = 'completed', winner_side = ?, result_summary = ?, last_event_seq = ?, updated_at = ?
+       SET status = 'completed', winner_side = ?, result_summary = ?
        WHERE id = ?`,
-    ).run(transition.winnerSide, transition.resultSummary, latestSeq, timestamp, matchId)
+    ).run(transition.winnerSide, transition.resultSummary, matchId)
 
-    const completedPayload = {
+    appendEvent('match_completed', {
       matchId,
       winnerSide: transition.winnerSide,
       resultSummary: transition.resultSummary,
       targetRuns: match.target_runs,
-    }
-    db.prepare(
-      `INSERT INTO match_events (match_id, seq, event_type, payload_json, created_at)
-       VALUES (?, ?, 'match_completed', ?, ?)`,
-    ).run(matchId, latestSeq, JSON.stringify(completedPayload), timestamp)
-    pendingEvents.push({
-      matchId,
-      seq: latestSeq,
-      eventType: 'match_completed',
-      payload: completedPayload,
-      createdAt: timestamp,
     })
-  } else {
-    db.prepare(
-      `UPDATE matches SET last_event_seq = ?, updated_at = ? WHERE id = ?`,
-    ).run(latestSeq, timestamp, matchId)
+
+    const { voidedCount } = voidRemainingInningsPredictionsInTx(db, {
+      matchId,
+      inningsNumber: 2,
+      timestamp,
+    })
+    if (voidedCount > 0) {
+      appendEvent('predictions_voided', {
+        matchId,
+        inningsNumber: 2,
+        voidedCount,
+      })
+    }
   }
+
+  db.prepare(
+    `UPDATE matches SET last_event_seq = ?, updated_at = ? WHERE id = ?`,
+  ).run(latestSeq, timestamp, matchId)
 
   const finalGraph = loadMatchGraph(db, matchId)
   const finalScoreboard = computeMatchScoreboard(finalGraph)
