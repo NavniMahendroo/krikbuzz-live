@@ -4,6 +4,7 @@ import { useTheme } from '../context/themeStore.js'
 import { useNetworkAndPwa } from '../hooks/usePwaInstall.js'
 import { navigate } from '../lib/router.js'
 import { RoleBadge } from './StatusPill.jsx'
+import { ThemeToggleButton } from './ThemeToggleButton.jsx'
 
 function handleNavClick(event, to, onNavigate) {
   if (
@@ -176,15 +177,7 @@ export function Layout({ route, children }) {
               </button>
             ) : null}
 
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={toggleTheme}
-              aria-pressed={isDark}
-              aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-            >
-              {isDark ? 'Light' : 'Dark'}
-            </button>
+            <ThemeToggleButton isDark={isDark} onToggle={toggleTheme} />
 
             {loading ? (
               <span className="user-chip" aria-live="polite">

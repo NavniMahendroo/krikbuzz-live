@@ -3731,6 +3731,240 @@ textarea {
   font-weight: 600;
 }
 
+/* ==========================================================================
+   Animated Stadium Floodlight & Sun/Moon Theme Toggle
+   ========================================================================== */
+
+body,
+.masthead,
+.card {
+  transition:
+    background-color 280ms ease,
+    border-color 280ms ease,
+    color 240ms ease;
+}
+
+.theme-toggle-btn {
+  gap: 0.35rem;
+  padding-inline: 0.55rem;
+  overflow: hidden;
+}
+
+.theme-scene-icon {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.scene-horizon {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.7;
+}
+
+.scene-towers line {
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  opacity: 0.5;
+  transition: opacity 320ms ease;
+}
+
+.scene-lamp {
+  fill: currentColor;
+  opacity: 0.45;
+  transition:
+    fill 320ms ease,
+    opacity 320ms ease;
+}
+
+.scene-beam {
+  fill: var(--color-milestone);
+  opacity: 0;
+  transform-origin: center top;
+  transition:
+    opacity 420ms ease 120ms,
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.scene-beam-left {
+  transform-origin: 2.8px 6.6px;
+  transform: scale(0.7);
+}
+
+.scene-beam-right {
+  transform-origin: 25.2px 6.6px;
+  transform: scale(0.7);
+}
+
+/* Sun & rays */
+.scene-sun {
+  transform-origin: 14px 11px;
+  transition:
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms ease;
+}
+
+.scene-sun-core {
+  fill: var(--color-milestone);
+}
+
+.scene-sun-rays line {
+  stroke: var(--color-milestone);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+/* Moon */
+.scene-moon {
+  transform-origin: 14px 11px;
+  transition:
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 340ms ease;
+}
+
+.scene-moon-shape {
+  fill: var(--color-text);
+}
+
+/* Day / Light state: sun risen, moon set, lights off */
+.theme-toggle-btn.is-day .scene-sun {
+  transform: translateY(0) rotate(0deg);
+  opacity: 1;
+}
+
+.theme-toggle-btn.is-day .scene-moon {
+  transform: translateY(10px) scale(0.65);
+  opacity: 0;
+}
+
+/* Night / Dark state: sun set, moon risen, floodlights ON */
+.theme-toggle-btn.is-night .scene-sun {
+  transform: translateY(11px) rotate(45deg) scale(0.7);
+  opacity: 0;
+}
+
+.theme-toggle-btn.is-night .scene-moon {
+  transform: translateY(-0.5px) scale(1);
+  opacity: 1;
+}
+
+.theme-toggle-btn.is-night .scene-towers line {
+  opacity: 0.9;
+}
+
+.theme-toggle-btn.is-night .scene-lamp {
+  fill: var(--color-milestone);
+  opacity: 1;
+}
+
+.theme-toggle-btn.is-night .scene-beam {
+  opacity: 0.28;
+  transform: scale(1);
+}
+
+/* Subtle viewport floodlight / dawn sweep on toggle click (never blocks clicks) */
+.theme-sweep-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  overflow: hidden;
+}
+
+.sweep-beam {
+  position: absolute;
+  top: -10vh;
+  width: 56vw;
+  height: 92vh;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--color-milestone) 30%, transparent),
+    color-mix(in srgb, var(--color-milestone) 8%, transparent) 45%,
+    transparent 85%
+  );
+  transform-origin: top center;
+  opacity: 0;
+}
+
+.sweep-beam-left {
+  left: -12vw;
+  clip-path: polygon(16% 0%, 22% 0%, 96% 100%, 0% 100%);
+  animation: kb-floodlight-on 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sweep-beam-right {
+  right: -12vw;
+  clip-path: polygon(78% 0%, 84% 0%, 100% 100%, 4% 100%);
+  animation: kb-floodlight-on 720ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
+}
+
+.sweep-dawn {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--color-milestone) 22%, transparent),
+    color-mix(in srgb, var(--color-milestone) 6%, transparent) 38%,
+    transparent 70%
+  );
+  animation: kb-dawn-rise 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes kb-floodlight-on {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.2);
+  }
+  28% {
+    opacity: 0.9;
+    transform: scaleY(1);
+  }
+  40% {
+    opacity: 0.45;
+  }
+  54% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: scaleY(1.04);
+  }
+}
+
+@keyframes kb-dawn-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(30%);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(0%);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-sweep-overlay {
+    display: none;
+  }
+
+  .scene-sun,
+  .scene-moon,
+  .scene-beam,
+  .scene-lamp,
+  .scene-towers line,
+  body,
+  .masthead,
+  .card {
+    transition: none;
+  }
+}
+
 .decoded-status-box {
   padding: var(--space-4);
   background: var(--color-surface);
