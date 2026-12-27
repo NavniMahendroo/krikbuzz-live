@@ -3,6 +3,7 @@ import { createApp } from './app.js'
 import { loadConfig } from './config/env.js'
 import { openDatabase } from './db/connection.js'
 import { runMigrations } from './db/migrate.js'
+import { seedDatabase } from './db/seed.js'
 import { provisionAdmin } from './services/adminProvisioner.js'
 import { createDemoSimulator } from './services/demoSimulator.js'
 import { createMatchWebSocketServer } from './ws/wsServer.js'
@@ -130,6 +131,7 @@ async function start() {
     const config = loadConfig()
     db = openDatabase(config.databasePath)
     const migrationResult = runMigrations(db)
+    seedDatabase(db)
     await provisionAdmin(db, config.adminBootstrap)
     const app = createApp({ db, config })
     commentaryWorker = app.locals.commentaryWorker ?? null
