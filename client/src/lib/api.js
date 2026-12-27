@@ -1,0 +1,126 @@
+/**
+ * Centralized HTTP API client for Krikbuzz Live.
+ *
+ * Guarantees:
+ * - Attaches Authorization Bearer token when supplied (never logs tokens or passwords).
+ * - Handles JSON and non-JSON error responses safely with a consistent ApiError.
+ * - Preserves HTTP status and numeric Retry-After (seconds) when present.
+ * - Never silently retries non-idempotent POST requests.
+ */
+
+export class ApiError extends Error {
+  constructor(message, { status = 0, code = null, retryAfterSeconds = null, details = null } = {}) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+    this.retryAfterSeconds = retryAfterSeconds
+    this.details = details
+  }
+}
+
+function parseRetryAfter(headerValue) {
+  if (!headerValue) return null
+  const num = Number(headerValue)
+  if (Number.isFinite(num) && num >= 0) return Math.ceil(num)
+  const dateMs = Date.parse(headerValue)
+  if (!Number.isNaN(dateMs)) {
+    return Math.max(0, Math.ceil((dateMs - Date.now()) / 1000))
+  }
+  return null
+}
+
+function sanitizeMessage(status, parsedBody) {
+  if (parsedBody && typeof parsedBody.message === 'string' && parsedBody.message.trim()) {
+    return status >= 500 ? 'Something went wrong on the server. Please try again.' : parsedBody.message
+  }
+  if (status === 0) return 'Unable to reach the server. Check your connection and try again.'
+  if (status === 401) return 'Please sign in to continue.'
+  if (status === 403) return 'You do not have permission to perform this action.'
+  if (status === 404) return 'The requested resource was not found.'
+  if (status === 429) return 'Too many requests. Please wait a moment and try again.'
+  if (status >= 500) return 'Something went wrong on the server. Please try again.'
+  return 'Request failed. Please try again.'
+}
+
+export async function apiRequest(path, { method = 'GET', body, token, signal } = {}) {
+  const headers = { Accept: 'application/json' }
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+
+  let response
+  try {
+    response = await fetch(path, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    })
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err
+    throw new ApiError('Unable to reach the server. Check your connection and try again.', {
+      status: 0,
+      code: 'NETWORK_ERROR',
+    })
+  }
+
+  const contentType = response.headers.get('content-type') || ''
+  let parsed = null
+  if (contentType.includes('application/json')) {
+    try {
+      parsed = await response.json()
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err
+      parsed = null
+    }
+  } else {
+    try {
+      const text = await response.text()
+      if (text && text.trim().startsWith('{')) {
+        parsed = JSON.parse(text)
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err
+      parsed = null
+    }
+  }
+
+  if (!response.ok) {
+    throw new ApiError(sanitizeMessage(response.status, parsed), {
+      status: response.status,
+      code: parsed?.error ?? null,
+      retryAfterSeconds: parseRetryAfter(response.headers.get('retry-after')),
+      details: parsed?.details ?? null,
+    })
+  }
+
+  return parsed
+}
+
+/**
+ * Shared endpoint helpers matching verified M1–M8 backend contracts.
+ */
+export const authApi = {
+  signup(payload) {
+    return apiRequest('/api/auth/signup', { method: 'POST', body: payload })
+  },
+  login(payload) {
+    return apiRequest('/api/auth/login', { method: 'POST', body: payload })
+  },
+  me(token, { signal } = {}) {
+    return apiRequest('/api/auth/me', { token, signal })
+  },
+  logout(token) {
+    return apiRequest('/api/auth/logout', { method: 'POST', token })
+  },
+}
+
+export const matchesApi = {
+  list({ signal } = {}) {
+    return apiRequest('/api/matches', { signal })
+  },
+}
