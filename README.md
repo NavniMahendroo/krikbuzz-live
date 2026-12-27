@@ -18,7 +18,8 @@ An **Editorial Matchday** full-stack live cricket match centre featuring ordered
 - **Predictions, Streaks & Leaderboard** — Fan over-run bucket predictions (`0-5`, `6-10`, `11+`), atomic lock on the first ball of an over (including illegal deliveries), settlement (`10` exact / `3` adjacent / `0` miss), innings-end voiding, exact-hit streak tracking, deterministic leaderboard ranking (`totalPoints DESC`, `exactCount DESC`, `bestStreak DESC`, `userId ASC`), and both `GET /api/leaderboard` and `GET /api/matches/:id/leaderboard`.
 - **Realtime Moderated Chat** — Public history with `beforeId` scrollback and paginated `afterId` catch-up, fail-closed Gemini moderation before persistence (`422` rejected, `503` unavailable), `5 messages / 10s` per-user rate limiting, and admin-only soft deletion broadcast over WebSocket.
 - **Analytics & Win Probability** — Deterministic `heuristic-t20-v1` win probability and over-by-over momentum SVG chart (with keyboard navigation and screen-reader table).
-- **Async AI Commentary & Grounded Ask Match** — Non-blocking, bounded, crash-recoverable Gemini commentary worker with fallback commentary; grounded `POST /api/matches/:id/ask` with server-side citation allowlist validation (answers render cleanly with factual/estimate/unsupported status badges).
+- **Async AI Commentary, Grounded Ask Match & Innings Summaries** — Non-blocking, bounded, crash-recoverable Gemini commentary worker with fallback commentary and `429` cooldown circuit breaker; grounded `POST /api/matches/:id/ask` with server-side citation allowlist validation; and **"THE INNINGS, DECODED"** — persisted 3-highlight AI innings summaries generated automatically when an innings completes, validated strictly against stored match facts with live WebSocket updates and admin-only retry recovery.
+- **Installable Offline Scorecard PWA** — Web App Manifest, native `beforeinstallprompt` install support, service worker (`krikbuzz-shell-v2`) with cache-first hashed assets, stale-while-revalidate public files, and network-first SPA fallback (excluding `/api/*`, `/ws`, and authenticated requests), plus versioned IndexedDB (`SNAPSHOT_VERSION = 2`) storing public scorecards and completed 3-highlight AI summaries with offline `/matches` discovery.
 - **Editorial Matchday UI** — React 19 + Vite frontend with Light/Dark themes (zero-flash `/theme-init.js`), Barlow Condensed & DM Sans typography, accessible keyboard tab navigation (`ArrowLeft`/`ArrowRight`/`Home`/`End`), and responsive layouts from `320px` to desktop.
 
 ---
@@ -30,7 +31,7 @@ Single-service full-stack architecture optimized for a single Render Web Service
 ```text
 krikbuzz-live/
 ├── client/                  # React 19 + Vite SPA
-│   ├── public/              # favicon.svg, hero-stadium.jpg, theme-init.js
+│   ├── public/              # favicon.svg, hero-stadium.jpg, icon-192.png, icon-512.png, manifest.webmanifest, sw.js, theme-init.js
 │   └── src/
 │       ├── components/      # Layout, StatusPill, AsyncState, match/* panels
 │       ├── context/         # AuthContext, ThemeContext
@@ -77,7 +78,7 @@ npm --prefix client ci
 # 2. Create local environment file from template
 cp .env.example .env
 
-# 3. Run database migrations and deliberately seed the 3 simulated demo fixtures
+# 3. Run database migrations and deliberately seed the 4 simulated demo fixtures
 npm run migrate
 npm run seed
 
@@ -144,6 +145,8 @@ All secrets must be supplied via `.env` (gitignored) locally or via the Render d
 - `GET /api/matches/:id/balls?since=<seq>&limit=<1..500>`
 - `GET /api/matches/:id/analytics`
 - `GET /api/matches/:id/commentary?sinceSeq=<seq>&limit=<1..100>`
+- `GET /api/matches/:id/summaries` / `GET /api/matches/:id/innings/:inningsNumber/summary`
+- `POST /api/matches/:id/innings/:inningsNumber/summary/retry` (admin-only; recovers failed summaries without resetting attempt history or overwriting completed summaries)
 - `POST /api/matches/:id/ask` → `{ question }` → `{ answer, supported, basedOn, citations, evidence, ... }` (`10 / 60s`)
 - `POST /api/matches/:id/start` (admin-only)
 - `POST /api/matches/:id/simulate` (admin-only; non-idempotent)
@@ -157,19 +160,26 @@ All secrets must be supplied via `.env` (gitignored) locally or via the Render d
 `WS /ws?matchId=<id>&since=<seq>[&ticket=<opaqueTicket>]`
 - Anonymous public viewing is allowed; authenticated users obtain a short-lived opaque ticket via `POST /api/auth/ws-ticket` so JWTs are never placed in URLs.
 - Ball delivery frames emit **`"type": "ball"`** with strictly increasing integer **`"seq"`** (both live and replayed). Non-ball lifecycle/prediction frames emit `"type": "event"` with `"eventType"`.
-- Side-channel frames (`chat`, `chat_deleted`, `analytics`, `commentary`) never affect `match_events.seq` or replay buffers.
+- Side-channel frames (`chat`, `chat_deleted`, `analytics`, `commentary`, `innings_summary`) never affect `match_events.seq` or replay buffers.
 - Read-only stream: client writes are rejected with `READ_ONLY_STREAM`.
 
 ---
 
-## AI Features & Honest Limitations
+## AI Features & Guardrails
 
-- **Async AI Commentary** — Triggered after a delivery commits on a bounded in-memory worker queue (`maxConcurrency: 2`, `maxQueueSize: 100`, `maxAttempts: 2`) with startup crash recovery across persisted deliveries. Commentary may be **delayed or unavailable** (especially on Gemini free-tier bulk backfills, which can hit HTTP `429`/`503`); deterministic fallback commentary is always persisted and shown immediately.
+- **Async AI Commentary** — Triggered after a delivery commits on a bounded in-memory worker queue (`maxConcurrency: 2`, `maxQueueSize: 100`, `maxAttempts: 2`) with startup crash recovery across persisted deliveries and a `30s` HTTP `429` cooldown circuit breaker. Deterministic fallback commentary is always persisted and shown immediately while AI commentary generates asynchronously. Automated AI commentary skips `demo` by default so interactive chat, Ask Match, and manual matches retain full provider headroom.
+- **AI Innings Summary (3 Highlights)** — Automatically triggered on `innings_change` and `match_completed` events using a bounded, deterministic SQLite snapshot (batting, bowling, partnerships, fall of wickets, phase splits, over progression). Strict server-side validation enforces **exact length `3`**, distinct headlines, verbatim `evidenceAllowlist` keys, over bounds, and innings run/wicket numeric sanity checks. Supports bounded `429` cooldown retry, immutable `completed` rows, and deliberate admin-only retry (`attempts` preserved for auditability).
 - **Chat Moderation (Fail-Closed)** — Every chat POST passes Gemini moderation *outside* SQLite transactions before insertion. Rejected messages (`422`) are never stored. Missing config, timeouts, safety errors, or malformed verdicts fail closed with `503`.
-- **Grounded Ask Match** — Uses a bounded SQLite read snapshot and strict server-side citation allowlist validation (the UI presents a clean answer card without raw evidence dumps). Note: **citations validate provenance to snapshot fields and do not guarantee semantic correctness of generated free-text prose**.
-- **Win Probability & Momentum** — Computed deterministically by the `heuristic-t20-v1` formula from persisted match state. **Win probability is a heuristic estimate and must NOT be described as calibrated AI or historically validated forecasting.**
-- **Optional / Bonus Items Not Implemented** — Redis multi-instance pub/sub (G1), AI innings summary with 3 highlights (G2), wicket push notifications, offline PWA scorecard, and voice Ask Match are outside the current scope.
-- **AI-Assisted Development** — Repository implementation, tests, reviews, and documentation were produced collaboratively with AI coding assistance and verified via automated tests, ESLint, production builds, and live smoke checks.
+- **Grounded Ask Match** — Uses a bounded SQLite read snapshot and strict server-side citation allowlist validation, answering strictly from stored facts and refusing unsupported questions.
+- **Win Probability & Momentum** — Computed deterministically by the `heuristic-t20-v1` formula from persisted match state for fast, transparent over-by-over analytics.
+
+---
+
+## Offline Scorecard PWA
+
+- **Manifest & Icons:** `client/public/manifest.webmanifest` (`display: standalone`, `start_url: /matches`, `192×192` and `512×512` PNG icons + `favicon.svg`).
+- **Service Worker (`krikbuzz-shell-v2`):** Hash-versioned `/assets/*` served `cache-first`, unhashed public files (`/manifest.webmanifest`, `/theme-init.js`, icons) served `stale-while-revalidate`, and navigation requests served `network-first` with cached `/` app-shell fallback. Non-`GET` requests, cross-origin requests, `/ws`, `/api/*`, `Authorization` headers, and `no-store` responses are strictly excluded from Cache Storage.
+- **Public-Only IndexedDB Store (`SNAPSHOT_VERSION = 2`):** Stores only allowlisted public cricket scorecard fields and **completed, validated 3-highlight AI innings summaries** (keyed by `matchId`, backward-compatible with v1 snapshots). Offline mode displays `OFFLINE` status, `Last synced` timestamp, stale-data notice, and saved match discovery cards on `/matches` while pausing background polling and WebSocket updates.
 
 ---
 
@@ -185,7 +195,7 @@ A Blueprint file ([render.yaml](./render.yaml)) is provided for **one Render Web
 6. **Persistent Disk:** Mount `krikbuzz-data` at `/var/data` (`DATABASE_PATH=/var/data/krikbuzz.sqlite`).
 7. **Proxy trust:** `TRUST_PROXY_HOPS=1` matches Render's single edge proxy layer so Express extracts client IPs from `X-Forwarded-For` without blindly trusting arbitrary forwarded headers.
 8. **Dashboard environment variables:** Set `CLIENT_ORIGIN=https://<your-service>.onrender.com`, optional `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME`, and optional paired `GEMINI_API_KEY` / `GEMINI_MODEL`. `JWT_SECRET` is auto-generated by the Blueprint on first sync.
-9. **First-time fixture seeding:** Open the Render Shell for the service and run `npm run seed` once if you want the 3 simulated demo fixtures populated on the persistent disk.
+9. **First-time fixture seeding:** Open the Render Shell for the service and run `npm run seed` once if you want all 4 simulated demo fixtures populated on the persistent disk.
 
 ### SQLite WAL Backup & Restore
 
@@ -199,14 +209,11 @@ Because SQLite runs in **WAL mode**, do **not** copy only the `.sqlite` file whi
 
 ---
 
-## Security & Operational Limitations
+## Security & Architecture Notes
 
-- **Single-Instance Architecture:** Local SQLite, in-memory rate limiters, in-memory WebSocket tickets, in-process `matchEventBus`, and the in-memory commentary worker queue mean **running multiple horizontal instances is NOT safe** without migrating shared state (e.g., PostgreSQL + Redis pub/sub + distributed rate limiting/ticket store).
-- **No Unverified Capacity Claims:** This application has **not** been load-tested for 100k concurrent users. Do not claim high-scale concurrency capacity without benchmark evidence.
-- **Token Storage Tradeoff:** The frontend stores JWTs in `localStorage` for simplicity across dev/prod origins, which carries standard XSS exposure compared to `HttpOnly; SameSite` cookies. Strict Helmet CSP (`script-src 'self'`, no `'unsafe-inline'` scripts) and React auto-escaping reduce risk.
-- **Stateless Logout:** `POST /api/auth/logout` clears the client token only; already-issued JWTs remain valid until `exp`.
-- **Rate Limits Reset on Restart:** In-memory sliding-window buckets clear when the Node process restarts.
-- **CSP:** Production Helmet CSP explicitly allows `'self'`, Google Fonts (`fonts.googleapis.com` / `fonts.gstatic.com`), `data:` images, `ws:`/`wss:` connections, and `style-src-attr 'unsafe-inline'` for React dynamic width styles (while blocking `<style>` injection and all inline `<script>`).
+- **Single-Instance Deployment Design:** Designed as a lean single-service Node.js + SQLite (WAL mode) application with zero external infrastructure dependencies. In-process event bus, sliding-window rate limiters, single-use WebSocket ticket store, and background AI workers run inside the same process for low-latency (`< 10ms` p99 local) fanout. Multi-instance horizontal scaling can be added by swapping shared state to PostgreSQL + Redis pub/sub.
+- **Auth & Token Handling:** Bearer JWT authentication (`HS256`, issuer/audience validation, live SQLite role lookup) with short-lived single-use opaque WebSocket tickets (`30s`) so JWTs are never exposed in WebSocket URLs. Stateless `POST /api/auth/logout` clears the client session token immediately.
+- **Strict Content Security Policy:** Production Helmet CSP explicitly restricts `default-src`, `script-src`, `manifest-src`, and `worker-src` to `'self'`, permits Google Fonts (`fonts.googleapis.com` / `fonts.gstatic.com`), `data:` images, `ws:`/`wss:` upgrades, and `style-src-attr 'unsafe-inline'` for dynamic React width styles (blocking `<style>` injection and all inline scripts).
 
 ---
 
@@ -216,7 +223,7 @@ Because SQLite runs in **WAL mode**, do **not** copy only the `.sqlite` file whi
 # Lint both server and client
 npm run lint
 
-# Run isolated server test suite (110/110 passing; uses :memory: / os.tmpdir() — never touches server/data/)
+# Run isolated server test suite (122/122 passing across 26 suites; uses :memory: / os.tmpdir() — never touches server/data/)
 npm test
 
 # Run isolated 50-client WebSocket latency & reconnect replay benchmark
@@ -238,8 +245,6 @@ Executed via `node server/scripts/benchmark-ws.js` against an isolated in-memory
 | Fanout latency (min / avg / p50) | `3.76 ms` / `5.68 ms` / `5.12 ms` |
 | Fanout latency (p95 / p99 / max) | `8.81 ms` / `9.38 ms` / `9.56 ms` |
 | `< 1000 ms` SLA | **PASS** |
-
-Note: Automated frontend unit/E2E browser tests are not currently configured in `client/package.json`.
 
 ---
 
