@@ -5,7 +5,9 @@ import { checkDatabaseReady } from './db/connection.js'
 import { getMigrationStatus } from './db/migrate.js'
 import { createAuthMiddleware } from './middleware/auth.js'
 import { createAuthRouter } from './routes/authRoutes.js'
+import { createMatchRouter } from './routes/matchRoutes.js'
 import { resolveJwtSecret } from './services/authService.js'
+import { createMatchEventBus } from './services/matchEventBus.js'
 
 /**
  * Create and configure the Express application.
@@ -17,8 +19,10 @@ export function createApp({ db, config, options = {} }) {
   const app = express()
   const { secret: jwtSecret } = resolveJwtSecret(config)
   const { requireAuth, requireRole } = createAuthMiddleware({ db, jwtSecret })
+  const matchEventBus = options.matchEventBus ?? createMatchEventBus()
 
   app.locals.auth = { requireAuth, requireRole }
+  app.locals.matchEventBus = matchEventBus
 
   app.disable('x-powered-by')
   app.use(helmet())
@@ -72,6 +76,17 @@ export function createApp({ db, config, options = {} }) {
       jwtExpiresIn: config.jwtExpiresIn,
       requireAuth,
       options: options.auth,
+    }),
+  )
+
+  // Match centre routes (/api/matches, /:id, /:id/balls, /:id/start, /:id/simulate)
+  app.use(
+    '/api/matches',
+    createMatchRouter({
+      db,
+      matchEventBus,
+      requireAuth,
+      requireRole,
     }),
   )
 

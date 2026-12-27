@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { loadConfig } from '../config/env.js'
 import { openDatabase } from './connection.js'
 import { runMigrations } from './migrate.js'
+import { seedCompletedFixture } from './seedFixtures.js'
 
 /**
  * Baseline simulated T20 seed fixtures (3 matches: 1 live, 1 upcoming, 1 completed).
@@ -236,11 +237,21 @@ export function seedDatabase(db) {
 
   seedTx()
 
+  const completedFixture = seedCompletedFixture(db)
+
   const totalMatches = db.prepare('SELECT COUNT(*) AS count FROM matches').get().count
   const totalPlayers = db.prepare('SELECT COUNT(*) AS count FROM players').get().count
   const totalInnings = db.prepare('SELECT COUNT(*) AS count FROM innings').get().count
+  const totalDeliveries = db.prepare('SELECT COUNT(*) AS count FROM deliveries').get().count
 
-  return { insertedMatches, totalMatches, totalPlayers, totalInnings }
+  return {
+    insertedMatches,
+    totalMatches,
+    totalPlayers,
+    totalInnings,
+    totalDeliveries,
+    completedFixture,
+  }
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
