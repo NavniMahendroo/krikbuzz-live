@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/authStore.js'
 import { useTheme } from '../context/themeStore.js'
 import { useNetworkAndPwa } from '../hooks/usePwaInstall.js'
 import { navigate } from '../lib/router.js'
+import { ProfileSettingsPopover } from './ProfileSettingsPopover.jsx'
 import { RoleBadge } from './StatusPill.jsx'
 import { ThemeToggleButton } from './ThemeToggleButton.jsx'
 
@@ -59,10 +60,14 @@ function handleSectionClick(event, sectionId, onNavigate) {
 
 export function Layout({ route, children }) {
   const { user, loading, logout } = useAuth()
-  const { isDark, toggleTheme } = useTheme()
+  const { theme, isDark, setTheme, toggleTheme } = useTheme()
   const { isOnline, canInstall, promptInstall } = useNetworkAndPwa()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
   const menuToggleRef = useRef(null)
+  const desktopProfileBtnRef = useRef(null)
+  const mobileProfileBtnRef = useRef(null)
+  const activeProfileAnchorRef = menuOpen ? mobileProfileBtnRef : desktopProfileBtnRef
 
   const matchesActive = route.name === 'matches' || route.name === 'match' || (route.name === 'home' && Boolean(user))
   const leaderboardActive = route.name === 'leaderboard'
@@ -98,10 +103,13 @@ export function Layout({ route, children }) {
   }, [menuOpen])
 
   const handleLogout = async () => {
+    setProfileOpen(false)
     closeMenu()
     await logout()
     navigate('/', { replace: true })
   }
+
+  const closeProfile = useCallback(() => setProfileOpen(false), [])
 
   return (
     <div className="app-shell">
@@ -185,10 +193,19 @@ export function Layout({ route, children }) {
               </span>
             ) : user ? (
               <>
-                <span className="user-chip" title={user.email}>
+                <button
+                  ref={desktopProfileBtnRef}
+                  type="button"
+                  className={`user-chip user-chip-btn${profileOpen ? ' is-open' : ''}`}
+                  title={`Profile & settings (${user.email})`}
+                  aria-haspopup="dialog"
+                  aria-expanded={profileOpen}
+                  onClick={() => setProfileOpen((prev) => !prev)}
+                >
                   <span>{user.name}</span>
                   <RoleBadge role={user.role} />
-                </span>
+                  <span className="user-chip-caret" aria-hidden="true">▾</span>
+                </button>
                 <button
                   type="button"
                   className="btn btn-sm nav-desktop"
@@ -269,9 +286,17 @@ export function Layout({ route, children }) {
               ) : null}
               {user ? (
                 <>
-                  <div className="nav-link" aria-label="Signed in account">
-                    {user.name} ({user.role})
-                  </div>
+                  <button
+                    ref={mobileProfileBtnRef}
+                    type="button"
+                    className="nav-link mobile-profile-btn"
+                    aria-haspopup="dialog"
+                    aria-expanded={profileOpen}
+                    onClick={() => setProfileOpen((prev) => !prev)}
+                  >
+                    <span>{user.name} ({user.role})</span>
+                    <span className="user-chip-caret" aria-hidden="true">Settings ▾</span>
+                  </button>
                   <button
                     type="button"
                     className="btn btn-sm"
@@ -297,6 +322,18 @@ export function Layout({ route, children }) {
       <main id="main-content" className={isFullBleed ? 'main-content main-full-bleed' : 'main-content container'}>
         {children}
       </main>
+
+      <ProfileSettingsPopover
+        open={profileOpen && Boolean(user)}
+        anchorRef={activeProfileAnchorRef}
+        user={user}
+        theme={theme}
+        onSetTheme={setTheme}
+        canInstall={canInstall}
+        onInstall={promptInstall}
+        onLogout={handleLogout}
+        onClose={closeProfile}
+      />
 
       <footer className="site-footer">
         <div className="container footer-inner">
