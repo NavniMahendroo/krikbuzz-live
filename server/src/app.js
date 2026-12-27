@@ -375,10 +375,15 @@ export function createApp({ db, config, options = {} }) {
     }
 
     const status = Number.isInteger(err.status) && err.status >= 400 ? err.status : 500
+    const isIntentionalServiceUnavailable = status === 503 && err.name === 'Service Unavailable'
     const payload = {
-      error: status >= 500 ? 'Internal Server Error' : err.name || 'Request Error',
+      error: isIntentionalServiceUnavailable
+        ? 'Service Unavailable'
+        : status >= 500
+          ? 'Internal Server Error'
+          : err.name || 'Request Error',
       message:
-        config.isProduction && status >= 500
+        config.isProduction && status >= 500 && !isIntentionalServiceUnavailable
           ? 'An unexpected server error occurred.'
           : err.message || 'An unexpected server error occurred.',
     }
