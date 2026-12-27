@@ -36,7 +36,9 @@ function parseRetryAfter(headerValue) {
 
 function sanitizeMessage(status, parsedBody) {
   if (parsedBody && typeof parsedBody.message === 'string' && parsedBody.message.trim()) {
-    return status >= 500 ? 'Something went wrong on the server. Please try again.' : parsedBody.message
+    return status >= 500 && status !== 503
+      ? 'Something went wrong on the server. Please try again.'
+      : parsedBody.message
   }
   if (status === 0) return 'Unable to reach the server. Check your connection and try again.'
   if (status === 401) return 'Please sign in to continue.'
@@ -153,6 +155,15 @@ export const matchesApi = {
   },
   analytics(matchId, { signal } = {}) {
     return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/analytics`, { signal })
+  },
+  summaries(matchId, { signal } = {}) {
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/summaries`, { signal })
+  },
+  inningsSummary(matchId, inningsNumber, { signal } = {}) {
+    return apiRequest(
+      `/api/matches/${encodeURIComponent(matchId)}/innings/${encodeURIComponent(String(inningsNumber))}/summary`,
+      { signal },
+    )
   },
   // Non-idempotent / rate-limited: callers must NEVER automatically retry failed calls.
   ask(matchId, { question }, { token, signal } = {}) {

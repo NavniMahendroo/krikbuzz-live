@@ -6,6 +6,7 @@ export const DEFAULT_MAX_QUEUE_SIZE = 100
 export const DEFAULT_MAX_ATTEMPTS = 2
 export const DEFAULT_RETRY_DELAY_MS = 250
 export const DEFAULT_RECOVERY_LIMIT = 50
+export const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 30_000
 
 const RETRYABLE_REASONS = new Set([
   'timeout',
@@ -159,6 +160,8 @@ export function createCommentaryWorker({
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS
   const recoveryLimit = options.recoveryLimit ?? DEFAULT_RECOVERY_LIMIT
+  const rateLimitCooldownMs = options.rateLimitCooldownMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS
+  const skipMatchIds = new Set(options.skipMatchIds ?? ['demo'])
 
   const queue = []
   const trackedDeliveryIds = new Set()
@@ -169,12 +172,39 @@ export function createCommentaryWorker({
   let stopped = false
   let unsubscribeBall = null
   let recoveryTimer = null
+  let cooldownTimer = null
+  let rateLimitedUntil = 0
   let hasMoreRecovery = false
   let recoveryInProgress = false
   let lastBatchHadProgress = false
 
   function isDbOpen() {
     return Boolean(db && db.open)
+  }
+
+  function isRateLimited() {
+    return Date.now() < rateLimitedUntil
+  }
+
+  function enterRateLimitCooldown() {
+    if (stopped || rateLimitCooldownMs <= 0) return
+    if (isRateLimited()) return
+    rateLimitedUntil = Date.now() + rateLimitCooldownMs
+    console.warn(
+      JSON.stringify({
+        event: 'ai_commentary_rate_limit_cooldown',
+        cooldownMs: rateLimitCooldownMs,
+      }),
+    )
+    if (cooldownTimer) return
+    cooldownTimer = setTimeout(() => {
+      cooldownTimer = null
+      rateLimitedUntil = 0
+      if (!stopped) {
+        pump()
+      }
+    }, rateLimitCooldownMs)
+    cooldownTimer.unref?.()
   }
 
   function emitStatus(payload) {
@@ -187,6 +217,13 @@ export function createCommentaryWorker({
 
   function claimAttempt(job) {
     const tx = db.transaction(() => {
+      const deliveryExists = db
+        .prepare('SELECT 1 FROM deliveries WHERE id = ? AND match_id = ?')
+        .get(job.deliveryId, job.matchId)
+      if (!deliveryExists) {
+        return { claimed: false, reason: 'delivery_deleted' }
+      }
+
       const ts = nowIso()
       db.prepare(
         `INSERT OR IGNORE INTO ai_commentary (
@@ -338,6 +375,30 @@ export function createCommentaryWorker({
         return
       }
 
+      if (aiResult.reason === 'provider_http_error' && aiResult.status === 429) {
+        enterRateLimitCooldown()
+        const res = db
+          .prepare(
+            `UPDATE ai_commentary
+             SET status = 'unavailable', error_message = 'rate_limited', updated_at = ?
+             WHERE delivery_id = ? AND status <> 'ready'`,
+          )
+          .run(ts, job.deliveryId)
+
+        if (res.changes === 1) {
+          emitStatus({
+            matchId: job.matchId,
+            deliveryId: job.deliveryId,
+            seq: job.seq,
+            status: 'unavailable',
+            text: null,
+            model: null,
+            updatedAt: ts,
+          })
+        }
+        return
+      }
+
       const retryable = RETRYABLE_REASONS.has(aiResult.reason)
       if (retryable && claim.attempts < maxAttempts && !stopped) {
         db.prepare(
@@ -395,7 +456,7 @@ export function createCommentaryWorker({
   }
 
   function scheduleRecoveryBatch() {
-    if (stopped || recoveryTimer || !isDbOpen() || !geminiClient?.isConfigured) return
+    if (stopped || recoveryTimer || isRateLimited() || !isDbOpen() || !geminiClient?.isConfigured) return
     recoveryTimer = setImmediate(() => {
       recoveryTimer = null
       if (stopped || !isDbOpen()) return
@@ -420,7 +481,8 @@ export function createCommentaryWorker({
   }
 
   function pump() {
-    while (!stopped && activeCount < maxConcurrency && queue.length > 0) {
+    if (stopped || isRateLimited()) return
+    while (!stopped && !isRateLimited() && activeCount < maxConcurrency && queue.length > 0) {
       const nextJob = queue.shift()
       activeCount += 1
       processOne(nextJob)
@@ -429,6 +491,7 @@ export function createCommentaryWorker({
     // Advance recovery asynchronously only after current batch drains and previous batch made progress
     if (
       !stopped &&
+      !isRateLimited() &&
       !recoveryInProgress &&
       hasMoreRecovery &&
       lastBatchHadProgress &&
@@ -477,6 +540,7 @@ export function createCommentaryWorker({
 
   function onBallEvent(event) {
     if (stopped || !event || event.eventType !== 'ball' || !isDbOpen()) return
+    if (skipMatchIds.has(event.matchId)) return
     const deliveryId =
       event.payload?.delivery?.id ??
       db
@@ -507,20 +571,26 @@ export function createCommentaryWorker({
       return { recoveredCount: 0, skippedQueueFull: 0, hasMore: true }
     }
 
+    const skipList = [...skipMatchIds]
+    const skipClause =
+      skipList.length > 0
+        ? `d.match_id NOT IN (${skipList.map(() => '?').join(', ')}) AND `
+        : ''
+
     const rows = db
       .prepare(
         `SELECT d.id AS delivery_id, d.match_id, d.seq
          FROM deliveries d
          LEFT JOIN ai_commentary c ON c.delivery_id = d.id
-         WHERE c.id IS NULL
-            OR (c.status IN ('pending', 'failed', 'unavailable') AND c.attempts < ?)
+         WHERE ${skipClause}(c.id IS NULL
+            OR (c.status IN ('pending', 'failed', 'unavailable') AND c.attempts < ?))
          ORDER BY
            CASE WHEN c.id IS NULL THEN 0 ELSE 1 END ASC,
            COALESCE(c.updated_at, d.created_at) ASC,
            d.id ASC
          LIMIT ?`,
       )
-      .all(maxAttempts, effectiveLimit)
+      .all(...skipList, maxAttempts, effectiveLimit)
 
     let recoveredCount = 0
     let skippedQueueFull = 0
@@ -562,6 +632,11 @@ export function createCommentaryWorker({
       clearImmediate(recoveryTimer)
       recoveryTimer = null
     }
+    if (cooldownTimer) {
+      clearTimeout(cooldownTimer)
+      cooldownTimer = null
+    }
+    rateLimitedUntil = 0
     for (const timer of retryTimers) {
       clearTimeout(timer)
     }
@@ -581,6 +656,7 @@ export function createCommentaryWorker({
       pendingRetryCount: retryTimers.size,
       inFlightTracked: trackedDeliveryIds.size,
       stopped,
+      rateLimited: isRateLimited(),
       subscribed: unsubscribeBall !== null,
       maxConcurrency,
       maxQueueSize,

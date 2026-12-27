@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/authStore.js'
 import { useTheme } from '../context/themeStore.js'
+import { useNetworkAndPwa } from '../hooks/usePwaInstall.js'
 import { navigate } from '../lib/router.js'
 import { RoleBadge } from './StatusPill.jsx'
 
@@ -58,6 +59,7 @@ function handleSectionClick(event, sectionId, onNavigate) {
 export function Layout({ route, children }) {
   const { user, loading, logout } = useAuth()
   const { isDark, toggleTheme } = useTheme()
+  const { isOnline, canInstall, promptInstall } = useNetworkAndPwa()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuToggleRef = useRef(null)
 
@@ -158,6 +160,22 @@ export function Layout({ route, children }) {
           </nav>
 
           <div className="masthead-actions">
+            {!isOnline ? (
+              <span className="pill pill-offline" role="status" aria-live="polite">
+                Offline
+              </span>
+            ) : null}
+
+            {canInstall ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm nav-desktop"
+                onClick={promptInstall}
+              >
+                Install app
+              </button>
+            ) : null}
+
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -244,6 +262,18 @@ export function Layout({ route, children }) {
                   </a>
                 </>
               )}
+              {canInstall ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    closeMenu()
+                    promptInstall()
+                  }}
+                >
+                  Install app
+                </button>
+              ) : null}
               {user ? (
                 <>
                   <div className="nav-link" aria-label="Signed in account">

@@ -42,15 +42,15 @@ describe('better-sqlite3 Node 26 smoke test & schema integrity', () => {
     const db = openDatabase(dbPath)
     try {
       const first = runMigrations(db)
-      assert.equal(first.newlyApplied.length, 1)
-      assert.equal(first.currentVersion, '001_initial_schema.sql')
+      assert.equal(first.newlyApplied.length, 2)
+      assert.equal(first.currentVersion, '002_innings_summaries.sql')
 
       const second = runMigrations(db)
       assert.equal(second.newlyApplied.length, 0)
-      assert.equal(second.currentVersion, '001_initial_schema.sql')
+      assert.equal(second.currentVersion, '002_innings_summaries.sql')
       assert.deepEqual(getMigrationStatus(db), {
-        currentVersion: '001_initial_schema.sql',
-        appliedCount: 1,
+        currentVersion: '002_innings_summaries.sql',
+        appliedCount: 2,
       })
 
       // Seed user & match for constraint tests

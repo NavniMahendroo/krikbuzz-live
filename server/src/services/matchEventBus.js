@@ -25,6 +25,10 @@ export function createMatchEventBus() {
   const commentaryEmitter = new EventEmitter()
   commentaryEmitter.setMaxListeners(50)
 
+  // Separate emitter for async AI innings summaries (never touches `onAny` or match_events.seq).
+  const inningsSummaryEmitter = new EventEmitter()
+  inningsSummaryEmitter.setMaxListeners(50)
+
   function invokeSafely(listener, event) {
     try {
       listener(event)
@@ -80,6 +84,22 @@ export function createMatchEventBus() {
           event: 'commentary_event_listener_error',
           matchId: event?.matchId ?? null,
           seq: event?.seq ?? null,
+          status: event?.status ?? null,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      )
+    }
+  }
+
+  function invokeInningsSummarySafely(listener, event) {
+    try {
+      listener(event)
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: 'innings_summary_event_listener_error',
+          matchId: event?.matchId ?? null,
+          inningsNumber: event?.inningsNumber ?? null,
           status: event?.status ?? null,
           message: err instanceof Error ? err.message : String(err),
         }),
@@ -151,6 +171,19 @@ export function createMatchEventBus() {
       const listeners = commentaryEmitter.listeners('commentary')
       for (const listener of listeners) {
         invokeCommentarySafely(listener, event)
+      }
+    },
+    onInningsSummary(listener) {
+      inningsSummaryEmitter.on('innings_summary', listener)
+      return () => inningsSummaryEmitter.off('innings_summary', listener)
+    },
+    offInningsSummary(listener) {
+      inningsSummaryEmitter.off('innings_summary', listener)
+    },
+    emitInningsSummaryEvent(event) {
+      const listeners = inningsSummaryEmitter.listeners('innings_summary')
+      for (const listener of listeners) {
+        invokeInningsSummarySafely(listener, event)
       }
     },
   }

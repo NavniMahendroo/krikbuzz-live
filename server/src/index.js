@@ -14,6 +14,7 @@ let db = null
 let server = null
 let wsServer = null
 let commentaryWorker = null
+let inningsSummaryWorker = null
 let demoSimulator = null
 let dbClosed = false
 let shuttingDown = false
@@ -54,6 +55,7 @@ function handleStartupFailure(event, err) {
   )
   demoSimulator?.stop?.()
   commentaryWorker?.stop?.()
+  inningsSummaryWorker?.stop?.()
   wsServer?.forceClose?.()
   closeDbSafely()
   process.exit(1)
@@ -80,9 +82,10 @@ async function shutdown(signal) {
   }, SHUTDOWN_TIMEOUT_MS)
   forceTimer.unref()
 
-  // Stop background demo simulator & commentary worker before closing WS/HTTP/SQLite
+  // Stop background demo simulator & AI workers before closing WS/HTTP/SQLite
   demoSimulator?.stop?.()
   commentaryWorker?.stop?.()
+  inningsSummaryWorker?.stop?.()
 
   // 1-6: Stop accepting WS upgrades, unsubscribe bus, stop heartbeat, close WS clients (1001), close WSS
   if (wsServer) {
@@ -130,6 +133,7 @@ async function start() {
     await provisionAdmin(db, config.adminBootstrap)
     const app = createApp({ db, config })
     commentaryWorker = app.locals.commentaryWorker ?? null
+    inningsSummaryWorker = app.locals.inningsSummaryWorker ?? null
 
     server = http.createServer(app)
     wsServer = createMatchWebSocketServer({

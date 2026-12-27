@@ -40,6 +40,7 @@ export function useMatchStream({
   onEvent,
   onCommentary,
   onAnalytics,
+  onInningsSummary,
   onChat,
   onChatDeleted,
   onLive,
@@ -52,6 +53,7 @@ export function useMatchStream({
   const onEventRef = useRef(onEvent)
   const onCommentaryRef = useRef(onCommentary)
   const onAnalyticsRef = useRef(onAnalytics)
+  const onInningsSummaryRef = useRef(onInningsSummary)
   const onChatRef = useRef(onChat)
   const onChatDeletedRef = useRef(onChatDeleted)
   const onLiveRef = useRef(onLive)
@@ -71,6 +73,10 @@ export function useMatchStream({
   useEffect(() => {
     onAnalyticsRef.current = onAnalytics
   }, [onAnalytics])
+
+  useEffect(() => {
+    onInningsSummaryRef.current = onInningsSummary
+  }, [onInningsSummary])
 
   useEffect(() => {
     onChatRef.current = onChat
@@ -319,6 +325,13 @@ export function useMatchStream({
         if (frame.type === 'analytics') {
           if (frame.matchId === matchId && typeof onAnalyticsRef.current === 'function') {
             onAnalyticsRef.current(frame)
+          }
+          return
+        }
+
+        if (frame.type === 'innings_summary') {
+          if (frame.matchId === matchId && typeof onInningsSummaryRef.current === 'function') {
+            onInningsSummaryRef.current(frame)
           }
           return
         }

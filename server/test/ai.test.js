@@ -466,6 +466,93 @@ describe('Async AI ball-by-ball commentary worker & recovery', () => {
     worker.stop()
   })
 
+  it('backs off on Gemini HTTP 429 without hammering queued deliveries and clears cooldown timer on stop()', async () => {
+    const warnings = []
+    const origWarn = console.warn
+    console.warn = (m) => warnings.push(String(m))
+
+    try {
+      let calls = 0
+      const rateLimitedGemini = createGeminiClient({
+        apiKey: 'test-key',
+        model: 'gemini-test',
+        fetchImpl: async () => {
+          calls += 1
+          if (calls === 1) {
+            return { ok: false, status: 429, async json() { return {} } }
+          }
+          return makeGeminiOk({ commentary: 'Recovered after cooldown.' })
+        },
+      })
+
+      harness = await createAiHarness({
+        geminiClient: rateLimitedGemini,
+        commentaryOptions: {
+          maxConcurrency: 1,
+          maxQueueSize: 5,
+          maxAttempts: 2,
+          retryDelayMs: 10,
+          rateLimitCooldownMs: 120,
+        },
+      })
+
+      const d1 = recordDelivery(harness.db, LIVE_MATCH_ID, { mode: 'manual', runsBatter: 1 }, { matchEventBus: harness.matchEventBus }).delivery
+      const d2 = recordDelivery(harness.db, LIVE_MATCH_ID, { mode: 'manual', runsBatter: 4 }, { matchEventBus: harness.matchEventBus }).delivery
+
+      await waitFor(() => harness.db.prepare('SELECT status FROM ai_commentary WHERE delivery_id = ?').get(d1.id)?.status === 'unavailable')
+      assert.equal(harness.db.prepare('SELECT error_message FROM ai_commentary WHERE delivery_id = ?').get(d1.id).error_message, 'rate_limited')
+      assert.equal(calls, 1)
+      assert.equal(harness.commentaryWorker.getStats().rateLimited, true)
+      assert.equal(harness.commentaryWorker.getStats().queuedCount, 1)
+      assert.ok(warnings.some((w) => w.includes('ai_commentary_rate_limit_cooldown')))
+
+      // Wait for cooldown to expire -> d2 resumes and succeeds
+      await waitFor(() => harness.db.prepare('SELECT status FROM ai_commentary WHERE delivery_id = ?').get(d2.id)?.status === 'ready')
+      assert.equal(calls, 2)
+      assert.equal(harness.commentaryWorker.getStats().rateLimited, false)
+
+      // stop() clears any active cooldown cleanly
+      harness.commentaryWorker.stop()
+      assert.equal(harness.commentaryWorker.getStats().rateLimited, false)
+    } finally {
+      console.warn = origWarn
+    }
+  })
+
+  it('skips automatic commentary for demo match and ignores deleted deliveries without FK errors', async () => {
+    let calls = 0
+    const gemini = createGeminiClient({
+      apiKey: 'test-key',
+      model: 'gemini-test',
+      fetchImpl: async () => {
+        calls += 1
+        return makeGeminiOk({ commentary: 'Should not run for demo or deleted ball.' })
+      },
+    })
+
+    harness = await createAiHarness({
+      geminiClient: gemini,
+      commentaryOptions: { maxConcurrency: 1, maxQueueSize: 5, maxAttempts: 2 },
+    })
+
+    // demo match ball is ignored automatically
+    recordDelivery(harness.db, 'demo', { mode: 'manual', runsBatter: 4 }, { matchEventBus: harness.matchEventBus })
+
+    // Enqueue a non-existent delivery ID -> exits cleanly without throwing FK constraint error
+    const errLogs = []
+    const origErr = console.error
+    console.error = (m) => errLogs.push(String(m))
+    try {
+      harness.commentaryWorker.enqueue({ matchId: LIVE_MATCH_ID, deliveryId: 999999, seq: 999999 })
+      await waitFor(() => harness.commentaryWorker.getStats().activeCount === 0 && harness.commentaryWorker.getStats().queuedCount === 0)
+    } finally {
+      console.error = origErr
+    }
+
+    assert.equal(calls, 0)
+    assert.equal(errLogs.length, 0)
+  })
+
   it('enforces bounded queue overflow without affecting deliveries, retries transient errors, and stops cleanly on shutdown', async () => {
     const warnings = []
     const origWarn = console.warn

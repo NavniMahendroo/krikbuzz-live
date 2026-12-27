@@ -53,7 +53,14 @@ function StreamStatusBadge({ status, message }) {
   )
 }
 
-export function ScoreboardHero({ match, scoreboard, streamStatus, streamMessage }) {
+export function ScoreboardHero({
+  match,
+  scoreboard,
+  streamStatus,
+  streamMessage,
+  isOfflineSnapshot = false,
+  onOpenScorecard = null,
+}) {
   const inningsList = Array.isArray(scoreboard?.innings) ? scoreboard.innings : []
   const activeInnings =
     inningsList.find((inn) => inn.inningsNumber === scoreboard?.currentInnings) ||
@@ -78,7 +85,14 @@ export function ScoreboardHero({ match, scoreboard, streamStatus, streamMessage 
           <span className="match-card-format">
             {match.format} · {match.totalOvers} ov
           </span>
-          <StreamStatusBadge status={streamStatus} message={streamMessage} />
+          <StreamStatusBadge
+            status={isOfflineSnapshot ? 'offline' : streamStatus}
+            message={
+              isOfflineSnapshot
+                ? 'Viewing saved offline snapshot. Live updates are paused.'
+                : streamMessage
+            }
+          />
         </div>
       </div>
 
@@ -132,6 +146,15 @@ export function ScoreboardHero({ match, scoreboard, streamStatus, streamMessage 
                     <span className="mc-score-rr">RR {inn.runRate.toFixed(2)}</span>
                   </div>
                 )}
+                {inn.status === 'completed' && !isOfflineSnapshot && typeof onOpenScorecard === 'function' ? (
+                  <button
+                    type="button"
+                    className="mc-summary-link"
+                    onClick={onOpenScorecard}
+                  >
+                    Innings summary &amp; scorecard →
+                  </button>
+                ) : null}
               </div>
             )
           })}

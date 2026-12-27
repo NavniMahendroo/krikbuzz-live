@@ -101,7 +101,7 @@ export function createGeminiClient({
 
     if (!response || !response.ok) {
       logAiFailure(scope, 'provider_http_error', response?.status ?? null)
-      return { ok: false, reason: 'provider_http_error' }
+      return { ok: false, reason: 'provider_http_error', status: response?.status ?? null }
     }
 
     let providerBody

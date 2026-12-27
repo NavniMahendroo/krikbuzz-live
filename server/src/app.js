@@ -17,6 +17,7 @@ import { createAskMatchService } from './services/askMatchService.js'
 import { resolveJwtSecret, verifyAccessToken } from './services/authService.js'
 import { createCommentaryWorker } from './services/commentaryService.js'
 import { createGeminiClient } from './services/geminiClient.js'
+import { createInningsSummaryWorker } from './services/inningsSummaryService.js'
 import { createMatchEventBus } from './services/matchEventBus.js'
 import { createModerationService } from './services/moderationService.js'
 import { createWsTicketService } from './services/wsTicketService.js'
@@ -74,6 +75,24 @@ export function createApp({ db, config, options = {} }) {
     commentaryWorker.start()
   }
 
+  // Attach async innings summary worker only when explicitly injected, opted in,
+  // or when real Gemini env config is present (keeps mock-Gemini commentary/ask tests isolated).
+  let inningsSummaryWorker = options.inningsSummaryWorker ?? null
+  const hasRealGeminiEnv = Boolean(config.geminiApiKey && config.geminiModel)
+  if (
+    !inningsSummaryWorker &&
+    options.attachInningsSummaryWorker !== false &&
+    (options.attachInningsSummaryWorker === true || hasRealGeminiEnv)
+  ) {
+    inningsSummaryWorker = createInningsSummaryWorker({
+      db,
+      matchEventBus,
+      geminiClient,
+      options: options.inningsSummary,
+    })
+    inningsSummaryWorker.start()
+  }
+
   const findUserIdStmt = db.prepare('SELECT id FROM users WHERE id = ?')
   const tryAuthenticateUserId = (req) => {
     const token = extractBearerToken(req.headers.authorization)
@@ -91,6 +110,7 @@ export function createApp({ db, config, options = {} }) {
   app.locals.matchEventBus = matchEventBus
   app.locals.wsTicketService = wsTicketService
   app.locals.commentaryWorker = commentaryWorker
+  app.locals.inningsSummaryWorker = inningsSummaryWorker
 
   app.disable('x-powered-by')
   // Narrow hop-count trust proxy (never blind `true`). 0 disables proxy header trust locally;
@@ -113,6 +133,8 @@ export function createApp({ db, config, options = {} }) {
           fontSrc: ["'self'", 'https://fonts.gstatic.com'],
           imgSrc: ["'self'", 'data:'],
           connectSrc: ["'self'", 'ws:', 'wss:'],
+          manifestSrc: ["'self'"],
+          workerSrc: ["'self'"],
           objectSrc: ["'none'"],
           baseUri: ["'self'"],
           frameAncestors: ["'none'"],
@@ -184,6 +206,7 @@ export function createApp({ db, config, options = {} }) {
       db,
       matchEventBus,
       askMatchService,
+      inningsSummaryWorker,
       tryAuthenticateUserId,
       requireAuth,
       requireRole,

@@ -4,6 +4,10 @@ import { createRateLimiter } from '../middleware/rateLimit.js'
 import { getMatchAnalytics } from '../services/analyticsService.js'
 import { getMatchCommentary } from '../services/commentaryService.js'
 import {
+  getInningsSummary,
+  getMatchInningsSummaries,
+} from '../services/inningsSummaryService.js'
+import {
   getBallsSince,
   getMatchDetail,
   listMatches,
@@ -148,6 +152,7 @@ export function createMatchRouter({
   db,
   matchEventBus,
   askMatchService,
+  inningsSummaryWorker,
   tryAuthenticateUserId,
   requireAuth,
   requireRole,
@@ -200,6 +205,67 @@ export function createMatchRouter({
     const analytics = getMatchAnalytics(db, parsedId.data)
     res.status(200).json(analytics)
   })
+
+  router.get('/:id/summaries', (req, res) => {
+    const parsedId = matchIdSchema.safeParse(req.params.id)
+    if (!parsedId.success) {
+      sendValidationError(res, parsedId.error)
+      return
+    }
+    const result = getMatchInningsSummaries(db, parsedId.data)
+    res.status(200).json(result)
+  })
+
+  router.get('/:id/innings/:inningsNumber/summary', (req, res) => {
+    const parsedId = matchIdSchema.safeParse(req.params.id)
+    if (!parsedId.success) {
+      sendValidationError(res, parsedId.error)
+      return
+    }
+    if (req.params.inningsNumber !== '1' && req.params.inningsNumber !== '2') {
+      res.status(400).json({
+        error: 'Validation Error',
+        message: 'inningsNumber must be 1 or 2.',
+        details: [{ field: 'inningsNumber', message: 'inningsNumber must be 1 or 2.' }],
+      })
+      return
+    }
+    const result = getInningsSummary(db, parsedId.data, Number(req.params.inningsNumber))
+    res.status(200).json(result)
+  })
+
+  router.post(
+    '/:id/innings/:inningsNumber/summary/retry',
+    requireAuth,
+    requireRole('admin'),
+    (req, res) => {
+      const parsedId = matchIdSchema.safeParse(req.params.id)
+      if (!parsedId.success) {
+        sendValidationError(res, parsedId.error)
+        return
+      }
+      if (req.params.inningsNumber !== '1' && req.params.inningsNumber !== '2') {
+        res.status(400).json({
+          error: 'Validation Error',
+          message: 'inningsNumber must be 1 or 2.',
+          details: [{ field: 'inningsNumber', message: 'inningsNumber must be 1 or 2.' }],
+        })
+        return
+      }
+      if (!inningsSummaryWorker || typeof inningsSummaryWorker.requestManualRetry !== 'function') {
+        res.status(503).json({
+          error: 'Service Unavailable',
+          message: 'Innings summary worker is unavailable.',
+        })
+        return
+      }
+      const result = inningsSummaryWorker.requestManualRetry({
+        matchId: parsedId.data,
+        inningsNumber: Number(req.params.inningsNumber),
+      })
+      res.status(202).json(result)
+    },
+  )
 
   router.get('/:id/commentary', (req, res) => {
     const parsedId = matchIdSchema.safeParse(req.params.id)

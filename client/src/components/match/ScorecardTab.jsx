@@ -1,4 +1,5 @@
 import { EmptyState } from '../AsyncState.jsx'
+import { InningsSummarySection } from './InningsSummarySection.jsx'
 
 function getTeamName(match, side) {
   if (side === 'A') return match.teamA?.name || 'Team A'
@@ -6,7 +7,13 @@ function getTeamName(match, side) {
   return 'Team'
 }
 
-export function ScorecardTab({ match, scoreboard, players }) {
+export function ScorecardTab({
+  match,
+  scoreboard,
+  players,
+  summariesByInnings = null,
+  isOfflineSnapshot = false,
+}) {
   const inningsList = Array.isArray(scoreboard?.innings) ? scoreboard.innings : []
   const hasAnyPlay = inningsList.some(
     (inn) => inn.legalBalls > 0 || inn.batters.length > 0 || inn.bowlers.length > 0,
@@ -69,6 +76,15 @@ export function ScorecardTab({ match, scoreboard, players }) {
                 </span>
               </span>
             </div>
+
+            {inn.status === 'completed' ? (
+              <InningsSummarySection
+                inningsNumber={inn.inningsNumber}
+                teamName={battingTeamName}
+                summary={summariesByInnings?.[inn.inningsNumber] ?? null}
+                isOfflineSnapshot={isOfflineSnapshot}
+              />
+            ) : null}
 
             <div className="table-scroll">
               <table className="sc-table">

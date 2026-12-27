@@ -10,7 +10,12 @@ import { ScoreboardHero } from '../components/match/ScoreboardHero.jsx'
 import { ScorecardTab } from '../components/match/ScorecardTab.jsx'
 import { useAuth } from '../context/authStore.js'
 import { useMatchStream } from '../hooks/useMatchStream.js'
+import { useNetworkAndPwa } from '../hooks/usePwaInstall.js'
 import { matchesApi } from '../lib/api.js'
+import {
+  loadOfflineScorecard,
+  saveOfflineScorecard,
+} from '../lib/offlineScorecardStore.js'
 import { navigate } from '../lib/router.js'
 
 const MAX_BALL_PAGES = 50
@@ -177,8 +182,25 @@ function BackLink() {
   )
 }
 
+function formatSyncTimestamp(isoString) {
+  if (!isoString) return 'Unknown'
+  const date = new Date(isoString)
+  if (Number.isNaN(date.getTime())) return 'Unknown'
+  try {
+    return date.toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return isoString
+  }
+}
+
 export function MatchCentrePage({ matchId }) {
   const { user, token, loading: authLoading } = useAuth()
+  const { isOnline } = useNetworkAndPwa()
   const [status, setStatus] = useState('loading')
   const [errorInfo, setErrorInfo] = useState({ status: 0, message: '' })
   const [reloadToken, setReloadToken] = useState(0)
@@ -186,6 +208,11 @@ export function MatchCentrePage({ matchId }) {
   const [match, setMatch] = useState(null)
   const [players, setPlayers] = useState([])
   const [scoreboard, setScoreboard] = useState(null)
+  const [isOfflineSnapshot, setIsOfflineSnapshot] = useState(false)
+  const [lastSyncedAt, setLastSyncedAt] = useState(null)
+  const [syncError, setSyncError] = useState('')
+  const [syncingSnapshot, setSyncingSnapshot] = useState(false)
+  const [summariesByInnings, setSummariesByInnings] = useState({})
   const [balls, setBalls] = useState([])
   const [hasMoreHistory, setHasMoreHistory] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -241,6 +268,24 @@ export function MatchCentrePage({ matchId }) {
     token: token ?? null,
   })
   const mountedRef = useRef(true)
+  const autoSyncedForOnlineRef = useRef(false)
+  const snapshotContextRef = useRef({
+    match: null,
+    players: [],
+    scoreboard: null,
+    summaries: {},
+    lastSyncedAt: null,
+  })
+
+  useEffect(() => {
+    snapshotContextRef.current = {
+      match,
+      players,
+      scoreboard,
+      summaries: summariesByInnings,
+      lastSyncedAt,
+    }
+  }, [match, players, scoreboard, summariesByInnings, lastSyncedAt])
 
   useEffect(() => {
     activeTabRef.current = activeTab
@@ -303,9 +348,20 @@ export function MatchCentrePage({ matchId }) {
       if (!mountedRef.current || refreshAbortRef.current !== controller) {
         return { ok: false, aborted: true, permanent: false }
       }
+      const syncedAt = new Date().toISOString()
       if (detail?.match) setMatch(detail.match)
       if (Array.isArray(detail?.players)) setPlayers(detail.players)
       if (detail?.scoreboard) setScoreboard(detail.scoreboard)
+      setIsOfflineSnapshot(false)
+      setLastSyncedAt(syncedAt)
+      setSyncError('')
+      saveOfflineScorecard(matchId, {
+        match: detail?.match,
+        scoreboard: detail?.scoreboard,
+        players: detail?.players,
+        summaries: snapshotContextRef.current.summaries,
+        syncedAt,
+      }).catch(() => {})
       return { ok: true, aborted: false, permanent: false, detail }
     } catch (err) {
       if (err?.name === 'AbortError' || refreshAbortRef.current !== controller) {
@@ -721,23 +777,107 @@ export function MatchCentrePage({ matchId }) {
     }
   }, [activeTab, predictionsIdentity, user?.role, token, loadPredictions])
 
-  // Initial load for matchId / retry
+  const loadSummaries = useCallback(
+    async ({ signal } = {}) => {
+      try {
+        const res = await matchesApi.summaries(matchId, { signal })
+        if (!mountedRef.current || signal?.aborted) return
+        const nextMap = {}
+        for (const item of Array.isArray(res?.summaries) ? res.summaries : []) {
+          if (item && (item.inningsNumber === 1 || item.inningsNumber === 2)) {
+            nextMap[item.inningsNumber] = item
+          }
+        }
+        setSummariesByInnings(nextMap)
+        const ctx = snapshotContextRef.current
+        if (ctx.match && ctx.scoreboard) {
+          saveOfflineScorecard(matchId, {
+            match: ctx.match,
+            scoreboard: ctx.scoreboard,
+            players: ctx.players,
+            summaries: nextMap,
+            syncedAt: ctx.lastSyncedAt || new Date().toISOString(),
+          }).catch(() => {})
+        }
+      } catch {
+        // Summaries are best-effort editorial enrichment; never block scorecard
+      }
+    },
+    [matchId],
+  )
+
+  const handleInningsSummaryFrame = useCallback(
+    (frame) => {
+      if (
+        !frame ||
+        frame.matchId !== matchId ||
+        (frame.inningsNumber !== 1 && frame.inningsNumber !== 2)
+      ) {
+        return
+      }
+      setSummariesByInnings((prev) => {
+        const next = {
+          ...prev,
+          [frame.inningsNumber]: {
+            matchId,
+            inningsNumber: frame.inningsNumber,
+            inningsStatus: 'completed',
+            status: frame.status,
+            isAiGenerated: true,
+            highlights: Array.isArray(frame.highlights) ? frame.highlights : [],
+            evidence: frame.evidence && typeof frame.evidence === 'object' ? frame.evidence : {},
+            model: frame.model ?? null,
+            generatedAt: frame.generatedAt ?? null,
+          },
+        }
+        if (frame.status === 'completed') {
+          const ctx = snapshotContextRef.current
+          if (ctx.match && ctx.scoreboard) {
+            saveOfflineScorecard(matchId, {
+              match: ctx.match,
+              scoreboard: ctx.scoreboard,
+              players: ctx.players,
+              summaries: next,
+              syncedAt: ctx.lastSyncedAt || new Date().toISOString(),
+            }).catch(() => {})
+          }
+        }
+        return next
+      })
+    },
+    [matchId],
+  )
+
+  // Initial load for matchId / retry (falls back to saved public offline scorecard when offline)
   useEffect(() => {
     const controller = new AbortController()
     let active = true
     ballsMapRef.current = new Map()
-
     async function load() {
       try {
         const detail = await matchesApi.detail(matchId, { signal: controller.signal })
         if (!active) return
 
-        const ballResult = await fetchAllBallsSince(matchId, 0, { signal: controller.signal })
-        if (!active) return
-
+        const syncedAt = new Date().toISOString()
         setMatch(detail.match)
         setPlayers(Array.isArray(detail.players) ? detail.players : [])
         setScoreboard(detail.scoreboard)
+        setSummariesByInnings({})
+        setIsOfflineSnapshot(false)
+        setLastSyncedAt(syncedAt)
+        setSyncError('')
+
+        // Save strictly public scorecard snapshot for offline revisits
+        saveOfflineScorecard(matchId, {
+          match: detail.match,
+          scoreboard: detail.scoreboard,
+          players: detail.players,
+          syncedAt,
+        }).catch(() => {})
+
+        const ballResult = await fetchAllBallsSince(matchId, 0, { signal: controller.signal })
+        if (!active) return
+
         applyBallList(ballResult.balls, { replace: true })
         setHasMoreHistory(ballResult.hasMore)
         setStreamInitialSince(
@@ -745,8 +885,9 @@ export function MatchCentrePage({ matchId }) {
         )
         setStatus('ready')
 
-        // Best-effort initial analytics fetch tied to parent cancellation
+        // Best-effort initial analytics & innings summaries fetches tied to parent cancellation
         loadAnalytics({ supersede: true, signal: controller.signal })
+        loadSummaries({ signal: controller.signal })
 
         // Best-effort commentary fetch; failures never block scoreboard or ball feed
         try {
@@ -761,9 +902,37 @@ export function MatchCentrePage({ matchId }) {
         }
       } catch (err) {
         if (!active || err?.name === 'AbortError') return
+
+        // Try loading a previously saved public offline scorecard snapshot (only for network/server failure, not 404)
+        if (err?.status !== 404) {
+          const cached = await loadOfflineScorecard(matchId)
+          if (!active) return
+          if (cached?.match && cached?.scoreboard) {
+            setMatch(cached.match)
+            setPlayers(Array.isArray(cached.players) ? cached.players : [])
+            setScoreboard(cached.scoreboard)
+            setSummariesByInnings(cached.summaries && typeof cached.summaries === 'object' ? cached.summaries : {})
+            setIsOfflineSnapshot(true)
+            setLastSyncedAt(cached.lastSyncedAt || null)
+            setSyncError(
+              navigator.onLine === false
+                ? ''
+                : err?.message || 'Unable to refresh live data. Showing saved scorecard.',
+            )
+            setStreamInitialSince(null)
+            setActiveTab('scorecard')
+            setStatus('ready')
+            return
+          }
+        }
+
+        setIsOfflineSnapshot(false)
         setErrorInfo({
           status: err?.status ?? 0,
-          message: err?.message || 'Unable to load match details.',
+          message:
+            navigator.onLine === false
+              ? 'You are offline and no saved scorecard snapshot exists for this match yet. Open this match once while online to cache it.'
+              : err?.message || 'Unable to load match details.',
         })
         setStatus('error')
       }
@@ -775,7 +944,7 @@ export function MatchCentrePage({ matchId }) {
       active = false
       controller.abort()
     }
-  }, [matchId, reloadToken, applyBallList, loadAnalytics])
+  }, [matchId, reloadToken, applyBallList, loadAnalytics, loadSummaries])
 
   const handleStreamEvent = useCallback(
     (frame) => {
@@ -803,6 +972,9 @@ export function MatchCentrePage({ matchId }) {
         frame.eventType === 'match_completed'
       ) {
         scheduleDetailRefresh()
+        if (frame.eventType === 'innings_change' || frame.eventType === 'match_completed') {
+          loadSummaries()
+        }
         if (
           (frame.eventType === 'innings_change' || frame.eventType === 'match_completed') &&
           (hasLoadedPredictionsRef.current || activeTabRef.current === 'predictions')
@@ -821,7 +993,7 @@ export function MatchCentrePage({ matchId }) {
         }
       }
     },
-    [matchId, applyBallList, scheduleDetailRefresh, loadPredictions],
+    [matchId, applyBallList, scheduleDetailRefresh, loadPredictions, loadSummaries],
   )
 
   const handleCommentaryFrame = useCallback(
@@ -901,15 +1073,27 @@ export function MatchCentrePage({ matchId }) {
     const detail = await matchesApi.detail(matchId)
     const ballResult = await fetchAllBallsSince(matchId, 0)
     if (!mountedRef.current) return detail.match?.lastEventSeq ?? 0
+    const syncedAt = new Date().toISOString()
     clearRefreshTimer()
     refreshAttemptRef.current = 0
     setMatch(detail.match)
     setPlayers(Array.isArray(detail.players) ? detail.players : [])
     setScoreboard(detail.scoreboard)
+    setIsOfflineSnapshot(false)
+    setLastSyncedAt(syncedAt)
+    setSyncError('')
+    saveOfflineScorecard(matchId, {
+      match: detail.match,
+      scoreboard: detail.scoreboard,
+      players: detail.players,
+      summaries: snapshotContextRef.current.summaries,
+      syncedAt,
+    }).catch(() => {})
     applyBallList(ballResult.balls, { replace: true })
     setHasMoreHistory(ballResult.hasMore)
 
     loadAnalytics({ supersede: true, silent: true })
+    loadSummaries()
     if (hasLoadedPredictionsRef.current || activeTabRef.current === 'predictions') {
       loadPredictions({ supersede: true, silent: true })
     }
@@ -924,16 +1108,54 @@ export function MatchCentrePage({ matchId }) {
     }
 
     return Number.isSafeInteger(detail.match?.lastEventSeq) ? detail.match.lastEventSeq : 0
-  }, [matchId, applyBallList, clearRefreshTimer, loadAnalytics, loadPredictions])
+  }, [matchId, applyBallList, clearRefreshTimer, loadAnalytics, loadPredictions, loadSummaries])
+
+  const handleManualSync = useCallback(async () => {
+    if (syncingSnapshot) return
+    setSyncingSnapshot(true)
+    setSyncError('')
+    try {
+      const seq = await handleResync()
+      if (mountedRef.current) {
+        setStreamInitialSince(seq)
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        // Preserve previous valid offline snapshot on failed refresh!
+        setSyncError(
+          navigator.onLine === false
+            ? 'Still offline. Showing your last saved scorecard snapshot.'
+            : err?.message || 'Refresh failed. Your last saved scorecard snapshot is preserved.',
+        )
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSyncingSnapshot(false)
+      }
+    }
+  }, [syncingSnapshot, handleResync])
+
+  // Auto-refresh ONCE per reconnect transition after showing an offline snapshot
+  useEffect(() => {
+    if (!isOnline || !isOfflineSnapshot) {
+      autoSyncedForOnlineRef.current = false
+      return
+    }
+    if (status === 'ready' && !autoSyncedForOnlineRef.current) {
+      autoSyncedForOnlineRef.current = true
+      handleManualSync()
+    }
+  }, [isOnline, isOfflineSnapshot, status, handleManualSync])
 
   const stream = useMatchStream({
     matchId,
-    enabled: status === 'ready' && streamInitialSince !== null,
+    enabled: status === 'ready' && streamInitialSince !== null && isOnline && !isOfflineSnapshot,
     initialSince: streamInitialSince ?? 0,
     token,
     onEvent: handleStreamEvent,
     onCommentary: handleCommentaryFrame,
     onAnalytics: handleAnalyticsFrame,
+    onInningsSummary: handleInningsSummaryFrame,
     onChat: handleChatMessage,
     onChatDeleted: handleChatDeleted,
     onLive: handleStreamLive,
@@ -1085,11 +1307,48 @@ export function MatchCentrePage({ matchId }) {
     <section className="mc-page">
       <BackLink />
 
+      {!isOnline || isOfflineSnapshot ? (
+        <div className="offline-banner" role="status" aria-live="polite">
+          <div className="offline-banner-copy">
+            <div className="offline-banner-title">
+              <span className="pill-offline">Offline</span>
+              <span>
+                {lastSyncedAt
+                  ? `Saved scorecard · Last synced ${formatSyncTimestamp(lastSyncedAt)}`
+                  : 'Viewing offline snapshot'}
+              </span>
+            </div>
+            <p className="offline-banner-text">
+              {syncError ||
+                'Information shown below may be stale. Live WebSocket updates are paused until you reconnect.'}
+            </p>
+          </div>
+          <div className="offline-banner-actions">
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleManualSync}
+              disabled={syncingSnapshot}
+            >
+              {syncingSnapshot ? 'Syncing…' : 'Retry sync'}
+            </button>
+          </div>
+        </div>
+      ) : lastSyncedAt ? (
+        <div className="sync-meta-row">
+          <span>
+            Offline scorecard saved · Last synced {formatSyncTimestamp(lastSyncedAt)}
+          </span>
+        </div>
+      ) : null}
+
       <ScoreboardHero
         match={match}
         scoreboard={scoreboard}
         streamStatus={stream.status}
         streamMessage={stream.message}
+        isOfflineSnapshot={isOfflineSnapshot || !isOnline}
+        onOpenScorecard={() => activateTab('scorecard')}
       />
 
       {user?.role === 'admin' && token ? (
@@ -1147,7 +1406,13 @@ export function MatchCentrePage({ matchId }) {
         </div>
       ) : activeTab === 'scorecard' ? (
         <div id="mc-panel-scorecard" role="tabpanel" aria-labelledby="mc-tab-scorecard">
-          <ScorecardTab match={match} scoreboard={scoreboard} players={players} />
+          <ScorecardTab
+            match={match}
+            scoreboard={scoreboard}
+            players={players}
+            summariesByInnings={summariesByInnings}
+            isOfflineSnapshot={isOfflineSnapshot || !isOnline}
+          />
         </div>
       ) : activeTab === 'analytics' ? (
         <div id="mc-panel-analytics" role="tabpanel" aria-labelledby="mc-tab-analytics">
