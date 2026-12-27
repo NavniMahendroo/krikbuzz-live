@@ -1,5 +1,6 @@
 import express from 'express'
 import { z } from 'zod'
+import { getMatchAnalytics } from '../services/analyticsService.js'
 import {
   getBallsSince,
   getMatchDetail,
@@ -127,6 +128,16 @@ export function createMatchRouter({ db, matchEventBus, requireAuth, requireRole 
     }
     const detail = getMatchDetail(db, parsedId.data)
     res.status(200).json(detail)
+  })
+
+  router.get('/:id/analytics', (req, res) => {
+    const parsedId = matchIdSchema.safeParse(req.params.id)
+    if (!parsedId.success) {
+      sendValidationError(res, parsedId.error)
+      return
+    }
+    const analytics = getMatchAnalytics(db, parsedId.data)
+    res.status(200).json(analytics)
   })
 
   router.get('/:id/balls', (req, res) => {

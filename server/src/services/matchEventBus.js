@@ -17,6 +17,10 @@ export function createMatchEventBus() {
   const chatEmitter = new EventEmitter()
   chatEmitter.setMaxListeners(50)
 
+  // Separate emitter for derived analytics frames (never touches `onAny` or match_events.seq).
+  const analyticsEmitter = new EventEmitter()
+  analyticsEmitter.setMaxListeners(50)
+
   function invokeSafely(listener, event) {
     try {
       listener(event)
@@ -42,6 +46,21 @@ export function createMatchEventBus() {
           event: 'chat_event_listener_error',
           matchId: event?.matchId ?? null,
           type: event?.type ?? null,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      )
+    }
+  }
+
+  function invokeAnalyticsSafely(listener, event) {
+    try {
+      listener(event)
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: 'analytics_event_listener_error',
+          matchId: event?.matchId ?? null,
+          lastEventSeq: event?.lastEventSeq ?? null,
           message: err instanceof Error ? err.message : String(err),
         }),
       )
@@ -86,6 +105,19 @@ export function createMatchEventBus() {
       const listeners = chatEmitter.listeners('chat')
       for (const listener of listeners) {
         invokeChatSafely(listener, event)
+      }
+    },
+    onAnalytics(listener) {
+      analyticsEmitter.on('analytics', listener)
+      return () => analyticsEmitter.off('analytics', listener)
+    },
+    offAnalytics(listener) {
+      analyticsEmitter.off('analytics', listener)
+    },
+    emitAnalyticsEvent(event) {
+      const listeners = analyticsEmitter.listeners('analytics')
+      for (const listener of listeners) {
+        invokeAnalyticsSafely(listener, event)
       }
     },
   }

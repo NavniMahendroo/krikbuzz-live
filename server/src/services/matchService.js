@@ -1,3 +1,4 @@
+import { buildAnalyticsFromGraph } from './analyticsService.js'
 import {
   lockOverPredictionsInTx,
   settleCompletedOverInTx,
@@ -803,6 +804,7 @@ export function recordDeliveryInTx(db, matchId, input = {}, options = {}) {
     scoreboard: finalScoreboard,
     events: pendingEvents,
     pendingEvents,
+    analyticsGraph: finalGraph,
   }
 }
 
@@ -831,6 +833,36 @@ export function recordDelivery(db, matchId, input = {}, { matchEventBus, rng, be
   const result = tx.immediate()
   if (matchEventBus) {
     matchEventBus.emitBatch(result.pendingEvents)
+
+    // Analytics runs strictly post-commit and isolated so failures never break committed deliveries.
+    if (typeof matchEventBus.emitAnalyticsEvent === 'function') {
+      try {
+        const analytics = buildAnalyticsFromGraph({
+          match: result.analyticsGraph.match,
+          inningsRows: result.analyticsGraph.inningsRows,
+          players: result.analyticsGraph.players,
+          deliveries: result.analyticsGraph.deliveries,
+          scoreboard: result.scoreboard,
+        })
+        const points = analytics.momentum.points
+        matchEventBus.emitAnalyticsEvent({
+          type: 'analytics',
+          matchId: analytics.matchId,
+          lastEventSeq: analytics.lastEventSeq,
+          winProbability: analytics.winProbability,
+          latestMomentumPoint: points.length > 0 ? points[points.length - 1] : null,
+        })
+      } catch (err) {
+        console.error(
+          JSON.stringify({
+            event: 'analytics_broadcast_error',
+            matchId,
+            lastEventSeq: result.match?.lastEventSeq ?? null,
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        )
+      }
+    }
   }
   return {
     match: result.match,

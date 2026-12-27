@@ -130,6 +130,7 @@ export function createMatchWebSocketServer({
   let heartbeatTimer = null
   let unsubscribeBus = null
   let unsubscribeChat = null
+  let unsubscribeAnalytics = null
   let closePromise = null
 
   function isOriginAllowed(originHeader) {
@@ -655,13 +656,13 @@ export function createMatchWebSocketServer({
   }
 
   /**
-   * Forward live chat / chat_deleted events strictly outside the match_events
-   * sequence space and replay buffers. Backed-up sockets skip chat frames so
-   * chat traffic can never disconnect viewers from live cricket deliveries.
+   * Forward non-sequenced side-channel frames (`chat`, `chat_deleted`, `analytics`)
+   * strictly outside `match_events.seq` and replay buffers. Backed-up sockets skip
+   * these frames so they never disconnect viewers from live cricket deliveries.
    */
-  function handleChatEvent(chatEvent) {
-    if (!chatEvent || typeof chatEvent.matchId !== 'string') return
-    const room = clientsByMatch.get(chatEvent.matchId)
+  function handleSideChannelEvent(sideEvent) {
+    if (!sideEvent || typeof sideEvent.matchId !== 'string') return
+    const room = clientsByMatch.get(sideEvent.matchId)
     if (!room || room.size === 0) return
 
     for (const client of Array.from(room)) {
@@ -671,7 +672,7 @@ export function createMatchWebSocketServer({
       if (getBufferedBytes(client) > softBufferedAmount) {
         continue
       }
-      sendRaw(client, chatEvent)
+      sendRaw(client, sideEvent)
     }
   }
 
@@ -679,7 +680,12 @@ export function createMatchWebSocketServer({
   unsubscribeBus = matchEventBus.onAny(handleMatchEvent)
   // Register separate chat channel listener (never interacts with match_events.seq or replay buffers)
   unsubscribeChat =
-    typeof matchEventBus.onChat === 'function' ? matchEventBus.onChat(handleChatEvent) : null
+    typeof matchEventBus.onChat === 'function' ? matchEventBus.onChat(handleSideChannelEvent) : null
+  // Register separate analytics channel listener (never interacts with match_events.seq or replay buffers)
+  unsubscribeAnalytics =
+    typeof matchEventBus.onAnalytics === 'function'
+      ? matchEventBus.onAnalytics(handleSideChannelEvent)
+      : null
 
   heartbeatTimer = setInterval(() => {
     for (const room of Array.from(clientsByMatch.values())) {
@@ -716,6 +722,7 @@ export function createMatchWebSocketServer({
       rooms,
       busSubscribed: unsubscribeBus !== null,
       chatSubscribed: unsubscribeChat !== null,
+      analyticsSubscribed: unsubscribeAnalytics !== null,
     }
   }
 
@@ -738,6 +745,10 @@ export function createMatchWebSocketServer({
     if (unsubscribeChat) {
       unsubscribeChat()
       unsubscribeChat = null
+    }
+    if (unsubscribeAnalytics) {
+      unsubscribeAnalytics()
+      unsubscribeAnalytics = null
     }
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer)
@@ -769,6 +780,10 @@ export function createMatchWebSocketServer({
     if (unsubscribeChat) {
       unsubscribeChat()
       unsubscribeChat = null
+    }
+    if (unsubscribeAnalytics) {
+      unsubscribeAnalytics()
+      unsubscribeAnalytics = null
     }
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer)
