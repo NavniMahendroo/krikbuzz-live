@@ -173,6 +173,7 @@ export function AuthPage() {
             aria-selected={mode === 'login'}
             aria-controls="auth-form-panel"
             className={`tab-btn${mode === 'login' ? ' active' : ''}`}
+            disabled={submitting}
             onClick={() => switchMode('login')}
           >
             Sign in
@@ -184,6 +185,7 @@ export function AuthPage() {
             aria-selected={mode === 'signup'}
             aria-controls="auth-form-panel"
             className={`tab-btn${mode === 'signup' ? ' active' : ''}`}
+            disabled={submitting}
             onClick={() => switchMode('signup')}
           >
             Create account
@@ -213,6 +215,7 @@ export function AuthPage() {
                 type="text"
                 autoComplete="name"
                 value={name}
+                disabled={submitting}
                 onChange={(e) => setName(e.target.value)}
                 aria-invalid={Boolean(fieldErrors.name)}
                 aria-describedby={fieldErrors.name ? 'auth-name-error' : undefined}
@@ -234,6 +237,7 @@ export function AuthPage() {
               type="email"
               autoComplete="email"
               value={email}
+              disabled={submitting}
               onChange={(e) => setEmail(e.target.value)}
               aria-invalid={Boolean(fieldErrors.email)}
               aria-describedby={fieldErrors.email ? 'auth-email-error' : undefined}
@@ -254,6 +258,7 @@ export function AuthPage() {
               type="password"
               autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
               value={password}
+              disabled={submitting}
               onChange={(e) => setPassword(e.target.value)}
               aria-invalid={Boolean(fieldErrors.password)}
               aria-describedby={
@@ -277,7 +282,12 @@ export function AuthPage() {
             ) : null}
           </div>
 
-          <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>
+          <button
+            type="submit"
+            className="btn btn-primary btn-block"
+            disabled={submitting}
+            aria-busy={submitting}
+          >
             {submitting
               ? mode === 'login'
                 ? 'Signing in…'

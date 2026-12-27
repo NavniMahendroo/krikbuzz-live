@@ -40,6 +40,9 @@ export function useMatchStream({
   onEvent,
   onCommentary,
   onAnalytics,
+  onChat,
+  onChatDeleted,
+  onLive,
   onResync,
 }) {
   const [streamStatus, setStreamStatus] = useState('idle')
@@ -49,8 +52,12 @@ export function useMatchStream({
   const onEventRef = useRef(onEvent)
   const onCommentaryRef = useRef(onCommentary)
   const onAnalyticsRef = useRef(onAnalytics)
+  const onChatRef = useRef(onChat)
+  const onChatDeletedRef = useRef(onChatDeleted)
+  const onLiveRef = useRef(onLive)
   const onResyncRef = useRef(onResync)
   const cursorRef = useRef(initialSince ?? 0)
+  const initializedMatchRef = useRef(null)
   const tokenRef = useRef(token)
 
   useEffect(() => {
@@ -66,6 +73,18 @@ export function useMatchStream({
   }, [onAnalytics])
 
   useEffect(() => {
+    onChatRef.current = onChat
+  }, [onChat])
+
+  useEffect(() => {
+    onChatDeletedRef.current = onChatDeleted
+  }, [onChatDeleted])
+
+  useEffect(() => {
+    onLiveRef.current = onLive
+  }, [onLive])
+
+  useEffect(() => {
     onResyncRef.current = onResync
   }, [onResync])
 
@@ -78,7 +97,13 @@ export function useMatchStream({
       return undefined
     }
 
-    cursorRef.current = Math.max(0, Number.isSafeInteger(initialSince) ? initialSince : 0)
+    // Reset cursor when opening a new match; preserve live cursor across auth/token changes on the same match.
+    const safeInitial = Math.max(0, Number.isSafeInteger(initialSince) ? initialSince : 0)
+    if (initializedMatchRef.current !== matchId) {
+      initializedMatchRef.current = matchId
+      cursorRef.current = safeInitial
+    }
+
     let disposed = false
     let activeSocket = null
     let reconnectTimer = null
@@ -222,6 +247,9 @@ export function useMatchStream({
           attempt = 0
           setStreamStatus('live')
           setStreamMessage('')
+          if (typeof onLiveRef.current === 'function') {
+            onLiveRef.current()
+          }
           return
         }
 
@@ -288,6 +316,24 @@ export function useMatchStream({
           if (frame.matchId === matchId && typeof onAnalyticsRef.current === 'function') {
             onAnalyticsRef.current(frame)
           }
+          return
+        }
+
+        if (frame.type === 'chat') {
+          if (frame.matchId === matchId && frame.message && typeof onChatRef.current === 'function') {
+            onChatRef.current(frame.message)
+          }
+          return
+        }
+
+        if (frame.type === 'chat_deleted') {
+          if (
+            frame.matchId === matchId &&
+            frame.messageId != null &&
+            typeof onChatDeletedRef.current === 'function'
+          ) {
+            onChatDeletedRef.current(frame.messageId)
+          }
         }
       })
 
@@ -318,14 +364,14 @@ export function useMatchStream({
       ticketAbort?.abort()
       if (activeSocket) {
         try {
-          activeSocket.close(1000, 'View unmounted')
+          activeSocket.close(1000, 'Stream reset')
         } catch {
           // Ignore teardown errors
         }
         activeSocket = null
       }
     }
-  }, [matchId, enabled, initialSince])
+  }, [matchId, enabled, initialSince, token])
 
   return {
     status: enabled ? streamStatus : 'idle',

@@ -162,4 +162,44 @@ describe('parseEnv configuration validation', () => {
       )
     }
   })
+
+  it('rejects partial GEMINI_API_KEY / GEMINI_MODEL configuration and accepts both or neither', () => {
+    assert.throws(
+      () => parseEnv({ NODE_ENV: 'development', GEMINI_API_KEY: 'test-key' }),
+      /GEMINI_MODEL/,
+    )
+    assert.throws(
+      () => parseEnv({ NODE_ENV: 'development', GEMINI_MODEL: 'gemini-2.5-flash' }),
+      /GEMINI_API_KEY/,
+    )
+    const paired = parseEnv({
+      NODE_ENV: 'development',
+      GEMINI_API_KEY: 'test-key',
+      GEMINI_MODEL: 'gemini-2.5-flash',
+    })
+    assert.equal(paired.geminiApiKey, 'test-key')
+    assert.equal(paired.geminiModel, 'gemini-2.5-flash')
+  })
+
+  it('validates TRUST_PROXY_HOPS, CHAT_MODERATION_TIMEOUT_MS, and AI_REQUEST_TIMEOUT_MS', () => {
+    const defaults = parseEnv({ NODE_ENV: 'development' })
+    assert.equal(defaults.trustProxyHops, 0)
+    assert.equal(defaults.chatModerationTimeoutMs, 5000)
+    assert.equal(defaults.aiRequestTimeoutMs, 8000)
+
+    const configured = parseEnv({
+      NODE_ENV: 'development',
+      TRUST_PROXY_HOPS: '1',
+      CHAT_MODERATION_TIMEOUT_MS: '4000',
+      AI_REQUEST_TIMEOUT_MS: '9000',
+    })
+    assert.equal(configured.trustProxyHops, 1)
+    assert.equal(configured.chatModerationTimeoutMs, 4000)
+    assert.equal(configured.aiRequestTimeoutMs, 9000)
+
+    assert.throws(() => parseEnv({ NODE_ENV: 'development', TRUST_PROXY_HOPS: 'true' }), /TRUST_PROXY_HOPS/)
+    assert.throws(() => parseEnv({ NODE_ENV: 'development', TRUST_PROXY_HOPS: '6' }), /TRUST_PROXY_HOPS/)
+    assert.throws(() => parseEnv({ NODE_ENV: 'development', CHAT_MODERATION_TIMEOUT_MS: '100' }), /CHAT_MODERATION_TIMEOUT_MS/)
+    assert.throws(() => parseEnv({ NODE_ENV: 'development', AI_REQUEST_TIMEOUT_MS: '30000' }), /AI_REQUEST_TIMEOUT_MS/)
+  })
 })

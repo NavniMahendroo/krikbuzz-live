@@ -147,6 +147,15 @@ const envSchema = z
         .max(20000, 'AI_REQUEST_TIMEOUT_MS must be at most 20000 ms.')
         .default(8000),
     ),
+    TRUST_PROXY_HOPS: z.preprocess(
+      emptyToUndefined,
+      z.coerce
+        .number()
+        .int('TRUST_PROXY_HOPS must be an integer.')
+        .min(0, 'TRUST_PROXY_HOPS must be between 0 and 5.')
+        .max(5, 'TRUST_PROXY_HOPS must be between 0 and 5.')
+        .default(0),
+    ),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {
@@ -204,6 +213,16 @@ const envSchema = z
         message: 'ADMIN_EMAIL and ADMIN_PASSWORD must either both be set or both be omitted.',
       })
     }
+
+    const hasGeminiKey = Boolean(data.GEMINI_API_KEY)
+    const hasGeminiModel = Boolean(data.GEMINI_MODEL)
+    if (hasGeminiKey !== hasGeminiModel) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [hasGeminiKey ? 'GEMINI_MODEL' : 'GEMINI_API_KEY'],
+        message: 'GEMINI_API_KEY and GEMINI_MODEL must either both be set or both be omitted.',
+      })
+    }
   })
 
 /**
@@ -250,6 +269,7 @@ export function parseEnv(rawEnv = process.env) {
     geminiModel: env.GEMINI_MODEL ?? null,
     chatModerationTimeoutMs: env.CHAT_MODERATION_TIMEOUT_MS,
     aiRequestTimeoutMs: env.AI_REQUEST_TIMEOUT_MS,
+    trustProxyHops: env.TRUST_PROXY_HOPS,
     repoRoot: REPO_ROOT,
   })
 }

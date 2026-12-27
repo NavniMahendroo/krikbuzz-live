@@ -93,6 +93,7 @@ export function createAuthRouter({
     windowMs: options.rateLimits?.wsTicket?.windowMs ?? 60 * 1000,
     maxRequests: options.rateLimits?.wsTicket?.maxRequests ?? 30,
     message: 'Too many WebSocket ticket requests. Please try again later.',
+    keyGenerator: (req) => `user:${req.user.id}`,
   })
 
   const findUserByEmail = db.prepare(
@@ -207,9 +208,10 @@ export function createAuthRouter({
     })
   })
 
-  // Issue a short-lived, single-use opaque WebSocket ticket (never puts JWT in WS URL)
+  // Issue a short-lived, single-use opaque WebSocket ticket (never puts JWT in WS URL).
+  // requireAuth runs first so unauthenticated traffic cannot consume authenticated users' quota.
   if (wsTicketService) {
-    router.post('/ws-ticket', wsTicketRateLimit, requireAuth, (req, res) => {
+    router.post('/ws-ticket', requireAuth, wsTicketRateLimit, (req, res) => {
       const rawBody = req.body === undefined ? {} : req.body
       const parsed = wsTicketBodySchema.safeParse(rawBody)
       if (!parsed.success) {

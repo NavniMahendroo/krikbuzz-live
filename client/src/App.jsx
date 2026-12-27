@@ -1,6 +1,7 @@
 import { Layout } from './components/Layout.jsx'
 import { navigate, useRoute } from './lib/router.js'
 import { AuthPage } from './pages/AuthPage.jsx'
+import { LandingPage } from './pages/LandingPage.jsx'
 import { LeaderboardPage } from './pages/LeaderboardPage.jsx'
 import { MatchCentrePage } from './pages/MatchCentrePage.jsx'
 import { MatchesPage } from './pages/MatchesPage.jsx'
@@ -41,6 +42,8 @@ export function App() {
 
   let content
   if (route.name === 'home') {
+    content = <LandingPage />
+  } else if (route.name === 'matches') {
     content = <MatchesPage />
   } else if (route.name === 'auth') {
     content = <AuthPage />

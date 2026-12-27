@@ -1,0 +1,50 @@
+# Render Blueprint for Krikbuzz Live (single-instance Web Service + Persistent Disk)
+# NOTE: Persistent disks require a paid Render Web Service plan (e.g. starter).
+# Do NOT store secrets in this file. Configure sensitive values in the Render dashboard.
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: npm --prefix server ci && npm --prefix client ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: krikbuzz-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 26.15.1
+      - key: DATABASE_PATH
+        value: /var/data/krikbuzz.sqlite
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: JWT_EXPIRES_IN
+        value: 24h
+      - key: CHAT_MODERATION_TIMEOUT_MS
+        value: "5000"
+      - key: AI_REQUEST_TIMEOUT_MS
+        value: "8000"
+      # Set to the exact public HTTPS origin (e.g. https://krikbuzz-live.onrender.com)
+      - key: CLIENT_ORIGIN
+        sync: false
+      # Auto-generated 256-bit secret on first blueprint sync (>= 32 chars)
+      - key: JWT_SECRET
+        generateValue: true
+      # Optional bootstrap admin (set BOTH in dashboard; never promotes an existing fan)
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        sync: false
+      # Optional Gemini configuration (set BOTH in dashboard, or leave BOTH unset)
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false

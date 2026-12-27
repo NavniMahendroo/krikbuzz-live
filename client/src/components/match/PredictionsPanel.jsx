@@ -92,6 +92,7 @@ export function PredictionsPanel({
   authLoading,
   predictionsData,
   status,
+  isRefreshing = false,
   errorMessage,
   onRetry,
   onPredictionCreated,
@@ -400,6 +401,10 @@ export function PredictionsPanel({
             <dt>Locked</dt>
             <dd>{summary?.lockedCount ?? 0}</dd>
           </div>
+          <div>
+            <dt>Void</dt>
+            <dd>{summary?.voidCount ?? 0}</dd>
+          </div>
         </dl>
 
         <p className="analytics-note">
@@ -551,9 +556,11 @@ export function PredictionsPanel({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
+              disabled={isRefreshing}
+              aria-busy={isRefreshing}
               onClick={onManualRefresh || onRefresh}
             >
-              Refresh
+              {isRefreshing ? 'Refreshing…' : 'Refresh'}
             </button>
           ) : null}
         </div>

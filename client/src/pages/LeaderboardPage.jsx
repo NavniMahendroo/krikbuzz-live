@@ -97,7 +97,7 @@ function PersonalStandingSection({
         <div className="analytics-card-header">
           <p className="page-kicker">Your Standing · {scopeLabel}</p>
           <button type="button" className="btn btn-sm" disabled aria-busy="true">
-            Refreshing…
+            Loading…
           </button>
         </div>
         <p className="state-body">Loading your standing…</p>
@@ -107,19 +107,8 @@ function PersonalStandingSection({
 
   if (status === 'error') {
     return (
-      <section className="card lb-card" aria-label="Your standing">
-        <div className="analytics-card-header">
-          <p className="page-kicker">Your Standing · {scopeLabel}</p>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={onRetry}
-            disabled={isBusy}
-            aria-busy={isBusy}
-          >
-            {isBusy ? 'Refreshing…' : 'Refresh'}
-          </button>
-        </div>
+      <section className="card lb-card" aria-label="Your standing" aria-busy={isBusy}>
+        <p className="page-kicker">Your Standing · {scopeLabel}</p>
         <div className="alert alert-error" role="alert">
           <p>{errorMessage}</p>
           <button
@@ -127,6 +116,7 @@ function PersonalStandingSection({
             className="btn btn-sm admin-refresh-btn"
             onClick={onRetry}
             disabled={isBusy}
+            aria-busy={isBusy}
           >
             Retry
           </button>
@@ -207,9 +197,9 @@ function PersonalStandingSection({
           <dd>{standing.bestStreak ?? 0}</dd>
         </div>
         <div>
-          <dt>Pending / Locked</dt>
+          <dt>Pending / Locked / Void</dt>
           <dd>
-            {standing.pendingCount ?? 0} / {standing.lockedCount ?? 0}
+            {standing.pendingCount ?? 0} / {standing.lockedCount ?? 0} / {standing.voidCount ?? 0}
           </dd>
         </div>
       </dl>

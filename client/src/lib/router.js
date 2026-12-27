@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 
 const NAVIGATION_EVENT = 'krikbuzz:navigate'
 
-export function matchPath(matchId) {
-  return `/matches/${encodeURIComponent(matchId)}`
+export function matchPath(matchId, tab = null) {
+  const base = `/matches/${encodeURIComponent(matchId)}`
+  if (!tab) return base
+  return `${base}?tab=${encodeURIComponent(tab)}`
 }
 
 export function parseRoute(pathname) {
@@ -11,6 +13,9 @@ export function parseRoute(pathname) {
 
   if (clean === '/' || clean === '') {
     return { name: 'home', path: '/', params: {} }
+  }
+  if (clean === '/matches') {
+    return { name: 'matches', path: '/matches', params: {} }
   }
   if (clean === '/leaderboard') {
     return { name: 'leaderboard', path: '/leaderboard', params: {} }

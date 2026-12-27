@@ -4,6 +4,7 @@ import { AdminControls } from '../components/match/AdminControls.jsx'
 import { AnalyticsTab } from '../components/match/AnalyticsTab.jsx'
 import { AskMatchPanel } from '../components/match/AskMatchPanel.jsx'
 import { BallFeed } from '../components/match/BallFeed.jsx'
+import { ChatPanel } from '../components/match/ChatPanel.jsx'
 import { PredictionsPanel } from '../components/match/PredictionsPanel.jsx'
 import { ScoreboardHero } from '../components/match/ScoreboardHero.jsx'
 import { ScorecardTab } from '../components/match/ScorecardTab.jsx'
@@ -16,7 +17,27 @@ const MAX_BALL_PAGES = 50
 const BALL_PAGE_LIMIT = 200
 const MAX_COMMENTARY_PAGES = 50
 const COMMENTARY_PAGE_LIMIT = 100
+const CHAT_PAGE_LIMIT = 50
 const DETAIL_RETRY_DELAYS_MS = [500, 1500, 3000]
+const MATCH_TABS = ['feed', 'scorecard', 'analytics', 'predictions', 'chat', 'ask']
+
+function mergeChatMessages(prevList, incoming, { deletedIds = null } = {}) {
+  const map = new Map()
+  for (const msg of Array.isArray(prevList) ? prevList : []) {
+    if (msg && msg.id != null) map.set(msg.id, msg)
+  }
+  for (const msg of Array.isArray(incoming) ? incoming : []) {
+    if (!msg || msg.id == null) continue
+    const existing = map.get(msg.id)
+    if (existing?.status === 'deleted') continue
+    if (deletedIds?.has(msg.id)) {
+      map.set(msg.id, { ...msg, text: '', status: 'deleted' })
+      continue
+    }
+    map.set(msg.id, msg)
+  }
+  return [...map.values()].sort((a, b) => a.id - b.id)
+}
 
 async function fetchAllBallsSince(matchId, startSince = 0, { signal } = {}) {
   const balls = []
@@ -120,10 +141,21 @@ function resolveInningsDivider(points, preferredDivider = null) {
   return firstInn2Idx > 0 ? points[firstInn2Idx - 1].label : null
 }
 
+function getInitialTabFromLocation() {
+  if (typeof window === 'undefined') return 'feed'
+  try {
+    const requested = new URLSearchParams(window.location.search).get('tab')
+    if (requested && MATCH_TABS.includes(requested)) return requested
+  } catch {
+    // Ignore malformed query string
+  }
+  return 'feed'
+}
+
 function BackLink() {
   return (
     <a
-      href="/"
+      href="/matches"
       className="mc-back-link"
       onClick={(e) => {
         if (
@@ -137,7 +169,7 @@ function BackLink() {
           return
         }
         e.preventDefault()
-        navigate('/')
+        navigate('/matches')
       }}
     >
       ← Back to matches
@@ -168,11 +200,20 @@ export function MatchCentrePage({ matchId }) {
     status: 'idle',
     error: '',
   })
+  const [predictionsRefreshing, setPredictionsRefreshing] = useState(false)
   const isPredictionsStateCurrent = predictionsState.identity === predictionsIdentity
   const predictionsData = isPredictionsStateCurrent ? predictionsState.data : null
   const predictionsStatus = isPredictionsStateCurrent ? predictionsState.status : 'idle'
   const predictionsError = isPredictionsStateCurrent ? predictionsState.error : ''
-  const [activeTab, setActiveTab] = useState('feed')
+
+  const [chatMessages, setChatMessages] = useState([])
+  const [chatHasMoreOlder, setChatHasMoreOlder] = useState(false)
+  const [chatLoadingOlder, setChatLoadingOlder] = useState(false)
+  const [chatStatus, setChatStatus] = useState('idle')
+  const [chatError, setChatError] = useState('')
+  const [chatRefreshing, setChatRefreshing] = useState(false)
+
+  const [activeTab, setActiveTab] = useState(getInitialTabFromLocation)
   const [streamInitialSince, setStreamInitialSince] = useState(null)
 
   const ballsMapRef = useRef(new Map())
@@ -186,6 +227,12 @@ export function MatchCentrePage({ matchId }) {
   const predictionsAbortRef = useRef(null)
   const predictionsInFlightRef = useRef(false)
   const hasLoadedPredictionsRef = useRef(false)
+  const chatAbortRef = useRef(null)
+  const chatInFlightRef = useRef(false)
+  const hasLoadedChatRef = useRef(false)
+  const chatLastIdRef = useRef(0)
+  const deletedChatIdsRef = useRef(new Set())
+  const tabRefs = useRef({})
   const activeTabRef = useRef(activeTab)
   const authContextRef = useRef({
     identity: predictionsIdentity,
@@ -221,6 +268,9 @@ export function MatchCentrePage({ matchId }) {
     analyticsSeqRef.current = -1
     hasFullAnalyticsHistoryRef.current = false
     hasLoadedPredictionsRef.current = false
+    hasLoadedChatRef.current = false
+    chatLastIdRef.current = 0
+    deletedChatIdsRef.current = new Set()
     return () => {
       mountedRef.current = false
       clearRefreshTimer()
@@ -230,6 +280,8 @@ export function MatchCentrePage({ matchId }) {
       analyticsInFlightRef.current = false
       predictionsAbortRef.current?.abort()
       predictionsInFlightRef.current = false
+      chatAbortRef.current?.abort()
+      chatInFlightRef.current = false
     }
   }, [matchId, clearRefreshTimer])
 
@@ -436,6 +488,12 @@ export function MatchCentrePage({ matchId }) {
           error: '',
         }))
       }
+      if (showManualError) {
+        setPredictionsRefreshing(true)
+        setPredictionsState((prev) =>
+          prev.identity === requestIdentity ? { ...prev, error: '' } : prev,
+        )
+      }
 
       try {
         const data = await matchesApi.myPredictions(matchId, {
@@ -482,11 +540,162 @@ export function MatchCentrePage({ matchId }) {
         if (predictionsAbortRef.current === controller) {
           predictionsAbortRef.current = null
           predictionsInFlightRef.current = false
+          if (mountedRef.current) {
+            setPredictionsRefreshing(false)
+          }
         }
       }
     },
     [matchId],
   )
+
+  const loadChat = useCallback(
+    async ({ supersede = false, silent = false, showManualError = false, afterId = null } = {}) => {
+      if (chatInFlightRef.current && !supersede) return
+
+      chatAbortRef.current?.abort()
+      const controller = new AbortController()
+      chatAbortRef.current = controller
+      chatInFlightRef.current = true
+
+      if (!silent && !showManualError) {
+        setChatStatus((prev) => (prev === 'ready' ? prev : 'loading'))
+        setChatError('')
+      }
+      if (showManualError) {
+        setChatRefreshing(true)
+        setChatError('')
+      }
+
+      try {
+        if (afterId !== null) {
+          const allMissed = []
+          let cursor = afterId
+          let pages = 0
+          while (pages < 10) {
+            const res = await matchesApi.chat(matchId, {
+              limit: CHAT_PAGE_LIMIT,
+              afterId: cursor,
+              signal: controller.signal,
+            })
+            if (!mountedRef.current || chatAbortRef.current !== controller) return
+            const batch = Array.isArray(res?.messages) ? res.messages : []
+            allMissed.push(...batch)
+            if (!res?.hasMore || batch.length === 0) break
+            const nextCursor = batch[batch.length - 1].id
+            if (!Number.isSafeInteger(nextCursor) || nextCursor <= cursor) break
+            cursor = nextCursor
+            pages += 1
+          }
+          if (allMissed.length > 0) {
+            const maxId = allMissed[allMissed.length - 1].id
+            if (Number.isSafeInteger(maxId) && maxId > chatLastIdRef.current) {
+              chatLastIdRef.current = maxId
+            }
+          }
+          hasLoadedChatRef.current = true
+          setChatMessages((prev) =>
+            mergeChatMessages(prev, allMissed, { deletedIds: deletedChatIdsRef.current }),
+          )
+        } else {
+          const res = await matchesApi.chat(matchId, {
+            limit: CHAT_PAGE_LIMIT,
+            afterId: null,
+            signal: controller.signal,
+          })
+          if (!mountedRef.current || chatAbortRef.current !== controller) return
+          const incoming = Array.isArray(res?.messages) ? res.messages : []
+          if (incoming.length > 0) {
+            const maxId = incoming[incoming.length - 1].id
+            if (Number.isSafeInteger(maxId) && maxId > chatLastIdRef.current) {
+              chatLastIdRef.current = maxId
+            }
+          }
+          hasLoadedChatRef.current = true
+          setChatMessages(
+            mergeChatMessages([], incoming, { deletedIds: deletedChatIdsRef.current }),
+          )
+          setChatHasMoreOlder(Boolean(res?.hasMore))
+        }
+        setChatStatus('ready')
+        setChatError('')
+      } catch (err) {
+        if (!mountedRef.current || err?.name === 'AbortError' || chatAbortRef.current !== controller) {
+          return
+        }
+        if (!silent || showManualError) {
+          setChatError(err?.message || 'Unable to load chat messages.')
+          setChatStatus((prev) => (prev === 'ready' ? prev : 'error'))
+        }
+      } finally {
+        if (chatAbortRef.current === controller) {
+          chatAbortRef.current = null
+          chatInFlightRef.current = false
+          if (mountedRef.current) {
+            setChatRefreshing(false)
+          }
+        }
+      }
+    },
+    [matchId],
+  )
+
+  const handleLoadOlderChat = useCallback(async () => {
+    if (chatLoadingOlder || chatMessages.length === 0) return
+    const oldestId = chatMessages[0]?.id
+    if (!Number.isSafeInteger(oldestId) || oldestId <= 1) {
+      setChatHasMoreOlder(false)
+      return
+    }
+    setChatLoadingOlder(true)
+    try {
+      const res = await matchesApi.chat(matchId, {
+        limit: CHAT_PAGE_LIMIT,
+        beforeId: oldestId,
+      })
+      if (!mountedRef.current) return
+      const older = Array.isArray(res?.messages) ? res.messages : []
+      setChatMessages((prev) =>
+        mergeChatMessages(older, prev, { deletedIds: deletedChatIdsRef.current }),
+      )
+      setChatHasMoreOlder(Boolean(res?.hasMore))
+    } catch (err) {
+      if (mountedRef.current) {
+        setChatError(err?.message || 'Unable to load older chat messages.')
+      }
+    } finally {
+      if (mountedRef.current) {
+        setChatLoadingOlder(false)
+      }
+    }
+  }, [chatLoadingOlder, chatMessages, matchId])
+
+  const handleChatMessage = useCallback((message) => {
+    if (!message || message.id == null) return
+    if (Number.isSafeInteger(message.id) && message.id > chatLastIdRef.current) {
+      chatLastIdRef.current = message.id
+    }
+    setChatMessages((prev) =>
+      mergeChatMessages(prev, [message], { deletedIds: deletedChatIdsRef.current }),
+    )
+  }, [])
+
+  const handleChatDeleted = useCallback((messageId) => {
+    if (messageId == null) return
+    deletedChatIdsRef.current.add(messageId)
+    setChatMessages((prev) =>
+      prev.map((msg) =>
+        msg.id === messageId ? { ...msg, text: '', status: 'deleted' } : msg,
+      ),
+    )
+  }, [])
+
+  const handleStreamLive = useCallback(() => {
+    if (hasLoadedChatRef.current) {
+      const afterId = chatLastIdRef.current > 0 ? chatLastIdRef.current : null
+      loadChat({ supersede: false, silent: true, afterId })
+    }
+  }, [loadChat])
 
   // Abort in-flight requests and clear load flags ONLY when match/user/role/token identity changes.
   // Intentionally independent of page `status` transitions or Retry.
@@ -725,6 +934,9 @@ export function MatchCentrePage({ matchId }) {
     onEvent: handleStreamEvent,
     onCommentary: handleCommentaryFrame,
     onAnalytics: handleAnalyticsFrame,
+    onChat: handleChatMessage,
+    onChatDeleted: handleChatDeleted,
+    onLive: handleStreamLive,
     onResync: handleResync,
   })
 
@@ -768,6 +980,77 @@ export function MatchCentrePage({ matchId }) {
       // Ignore transient refresh failure; user can retry
     })
   }, [handleResync])
+
+  // If opened directly via ?tab=chat, load chat history once the match is ready
+  useEffect(() => {
+    if (status === 'ready' && activeTab === 'chat' && !hasLoadedChatRef.current && !chatInFlightRef.current) {
+      loadChat()
+    }
+  }, [status, activeTab, loadChat])
+
+  const activateTab = useCallback(
+    (tabKey) => {
+      setActiveTab(tabKey)
+      if (typeof window !== 'undefined') {
+        try {
+          const url = new URL(window.location.href)
+          if (tabKey === 'feed') url.searchParams.delete('tab')
+          else url.searchParams.set('tab', tabKey)
+          window.history.replaceState({}, '', `${url.pathname}${url.search}`)
+        } catch {
+          // Ignore URL sync errors
+        }
+      }
+      if (
+        tabKey === 'analytics' &&
+        (!hasFullAnalyticsHistoryRef.current ||
+          analyticsStatus === 'idle' ||
+          analyticsStatus === 'error')
+      ) {
+        loadAnalytics()
+      } else if (
+        tabKey === 'predictions' &&
+        user?.role === 'fan' &&
+        token &&
+        (!hasLoadedPredictionsRef.current || predictionsStatus === 'error')
+      ) {
+        loadPredictions()
+      } else if (
+        tabKey === 'chat' &&
+        (!hasLoadedChatRef.current || chatStatus === 'idle' || chatStatus === 'error')
+      ) {
+        loadChat()
+      }
+    },
+    [
+      analyticsStatus,
+      chatStatus,
+      loadAnalytics,
+      loadChat,
+      loadPredictions,
+      predictionsStatus,
+      token,
+      user?.role,
+    ],
+  )
+
+  const handleTabKeyDown = useCallback(
+    (event, currentKey) => {
+      const idx = MATCH_TABS.indexOf(currentKey)
+      if (idx === -1) return
+      let nextIdx = -1
+      if (event.key === 'ArrowRight') nextIdx = (idx + 1) % MATCH_TABS.length
+      else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + MATCH_TABS.length) % MATCH_TABS.length
+      else if (event.key === 'Home') nextIdx = 0
+      else if (event.key === 'End') nextIdx = MATCH_TABS.length - 1
+      if (nextIdx === -1) return
+      event.preventDefault()
+      const nextKey = MATCH_TABS[nextIdx]
+      activateTab(nextKey)
+      tabRefs.current[nextKey]?.focus()
+    },
+    [activateTab],
+  )
 
   if (status === 'loading') {
     return (
@@ -820,79 +1103,35 @@ export function MatchCentrePage({ matchId }) {
       ) : null}
 
       <div className="mc-tabs" role="tablist" aria-label="Match centre views">
-        <button
-          type="button"
-          role="tab"
-          id="mc-tab-feed"
-          aria-selected={activeTab === 'feed'}
-          aria-controls="mc-panel-feed"
-          className={`mc-tab-btn${activeTab === 'feed' ? ' active' : ''}`}
-          onClick={() => setActiveTab('feed')}
-        >
-          Ball-by-ball
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="mc-tab-scorecard"
-          aria-selected={activeTab === 'scorecard'}
-          aria-controls="mc-panel-scorecard"
-          className={`mc-tab-btn${activeTab === 'scorecard' ? ' active' : ''}`}
-          onClick={() => setActiveTab('scorecard')}
-        >
-          Scorecard
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="mc-tab-analytics"
-          aria-selected={activeTab === 'analytics'}
-          aria-controls="mc-panel-analytics"
-          className={`mc-tab-btn${activeTab === 'analytics' ? ' active' : ''}`}
-          onClick={() => {
-            setActiveTab('analytics')
-            if (
-              !hasFullAnalyticsHistoryRef.current ||
-              analyticsStatus === 'idle' ||
-              analyticsStatus === 'error'
-            ) {
-              loadAnalytics()
-            }
-          }}
-        >
-          Analytics
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="mc-tab-predictions"
-          aria-selected={activeTab === 'predictions'}
-          aria-controls="mc-panel-predictions"
-          className={`mc-tab-btn${activeTab === 'predictions' ? ' active' : ''}`}
-          onClick={() => {
-            setActiveTab('predictions')
-            if (
-              user?.role === 'fan' &&
-              token &&
-              (!hasLoadedPredictionsRef.current || predictionsStatus === 'error')
-            ) {
-              loadPredictions()
-            }
-          }}
-        >
-          Predictions
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="mc-tab-ask"
-          aria-selected={activeTab === 'ask'}
-          aria-controls="mc-panel-ask"
-          className={`mc-tab-btn${activeTab === 'ask' ? ' active' : ''}`}
-          onClick={() => setActiveTab('ask')}
-        >
-          Ask Match
-        </button>
+        {[
+          { key: 'feed', label: 'Ball-by-ball' },
+          { key: 'scorecard', label: 'Scorecard' },
+          { key: 'analytics', label: 'Analytics' },
+          { key: 'predictions', label: 'Predictions' },
+          { key: 'chat', label: 'Chat' },
+          { key: 'ask', label: 'Ask Match' },
+        ].map(({ key, label }) => {
+          const isSelected = activeTab === key
+          return (
+            <button
+              key={key}
+              ref={(el) => {
+                tabRefs.current[key] = el
+              }}
+              type="button"
+              role="tab"
+              id={`mc-tab-${key}`}
+              tabIndex={isSelected ? 0 : -1}
+              aria-selected={isSelected}
+              aria-controls={`mc-panel-${key}`}
+              className={`mc-tab-btn${isSelected ? ' active' : ''}`}
+              onClick={() => activateTab(key)}
+              onKeyDown={(e) => handleTabKeyDown(e, key)}
+            >
+              {label}
+            </button>
+          )
+        })}
       </div>
 
       {activeTab === 'feed' ? (
@@ -932,6 +1171,7 @@ export function MatchCentrePage({ matchId }) {
             authLoading={authLoading}
             predictionsData={predictionsData}
             status={predictionsStatus}
+            isRefreshing={predictionsRefreshing}
             errorMessage={predictionsError}
             onRetry={() => loadPredictions({ supersede: true })}
             onPredictionCreated={(created) => {
@@ -963,6 +1203,25 @@ export function MatchCentrePage({ matchId }) {
             onManualRefresh={() =>
               loadPredictions({ supersede: true, silent: true, showManualError: true })
             }
+          />
+        </div>
+      ) : activeTab === 'chat' ? (
+        <div id="mc-panel-chat" role="tabpanel" aria-labelledby="mc-tab-chat">
+          <ChatPanel
+            matchId={match.id}
+            user={user}
+            token={token}
+            messages={chatMessages}
+            hasMoreOlder={chatHasMoreOlder}
+            loadingOlder={chatLoadingOlder}
+            status={chatStatus}
+            errorMessage={chatError}
+            isRefreshing={chatRefreshing}
+            onRetry={() => loadChat({ supersede: true })}
+            onRefresh={() => loadChat({ supersede: true, silent: true, showManualError: true })}
+            onLoadOlder={handleLoadOlderChat}
+            onMessageCreated={handleChatMessage}
+            onMessageDeleted={handleChatDeleted}
           />
         </div>
       ) : null}

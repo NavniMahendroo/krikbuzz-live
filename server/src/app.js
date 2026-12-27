@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import cors from 'cors'
 import express from 'express'
 import helmet from 'helmet'
@@ -18,6 +20,13 @@ import { createGeminiClient } from './services/geminiClient.js'
 import { createMatchEventBus } from './services/matchEventBus.js'
 import { createModerationService } from './services/moderationService.js'
 import { createWsTicketService } from './services/wsTicketService.js'
+
+const SPA_ROUTE_PATTERN = /^\/(?:|auth|matches|matches\/[^/]+|leaderboard)\/?$/
+
+function isPathInsideDir(parentDir, candidatePath) {
+  const rel = path.relative(parentDir, candidatePath)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
 
 /**
  * Create and configure the Express application.
@@ -84,7 +93,34 @@ export function createApp({ db, config, options = {} }) {
   app.locals.commentaryWorker = commentaryWorker
 
   app.disable('x-powered-by')
-  app.use(helmet())
+  // Narrow hop-count trust proxy (never blind `true`). 0 disables proxy header trust locally;
+  // set TRUST_PROXY_HOPS=1 behind Render's single edge proxy.
+  app.set('trust proxy', config.trustProxyHops > 0 ? config.trustProxyHops : false)
+
+  // Narrow, explicit CSP aligned with actual client/index.html resources:
+  // - Google Fonts stylesheets & font files
+  // - Same-origin /theme-init.js, /favicon.svg, and built Vite bundle
+  // - Same-origin WebSocket upgrade (ws:/wss:)
+  // - style-src-attr 'unsafe-inline' allows React dynamic width styles without enabling <style> tags
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", 'https://fonts.googleapis.com'],
+          styleSrcAttr: ["'unsafe-inline'"],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+          imgSrc: ["'self'", 'data:'],
+          connectSrc: ["'self'", 'ws:', 'wss:'],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          frameAncestors: ["'none'"],
+          upgradeInsecureRequests: config.isProduction ? [] : null,
+        },
+      },
+    }),
+  )
 
   const allowedOrigins = new Set(config.clientOrigins ?? [config.clientOrigin])
   app.use(
@@ -193,13 +229,117 @@ export function createApp({ db, config, options = {} }) {
     options.registerRoutes(app, { requireAuth, requireRole })
   }
 
-  // 404 for unknown API routes
+  // Plain HTTP requests to /ws (actual WebSocket upgrades are handled on the HTTP 'upgrade' event)
+  app.use('/ws', (_req, res) => {
+    res.status(426).json({
+      error: 'Upgrade Required',
+      message: 'Use a WebSocket upgrade connection for /ws.',
+    })
+  })
+
+  // 404 for unknown API routes (always JSON, never SPA HTML)
   app.use('/api', (req, res) => {
     res.status(404).json({
       error: 'Not Found',
       message: `No API route matches ${req.method} ${req.originalUrl}`,
     })
   })
+
+  // Production static frontend serving & SPA fallback (never intercepts /api or /ws)
+  const shouldServeStatic = options.serveStatic ?? config.isProduction
+  if (shouldServeStatic) {
+    const resolvedDist = path.resolve(
+      options.clientDistDir ?? path.join(config.repoRoot, 'client', 'dist'),
+    )
+    const indexHtmlPath = path.join(resolvedDist, 'index.html')
+    const hasBuild =
+      fs.existsSync(indexHtmlPath) && isPathInsideDir(resolvedDist, path.resolve(indexHtmlPath))
+
+    if (!hasBuild) {
+      console.warn(
+        JSON.stringify({
+          event: 'frontend_build_missing',
+          clientDistDir: resolvedDist,
+          message: 'Frontend build (client/dist/index.html) was not found. Serving API only.',
+        }),
+      )
+      app.use((req, res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          next()
+          return
+        }
+        if (req.path === '/ws' || req.path.startsWith('/api')) {
+          next()
+          return
+        }
+        res.status(503).json({
+          error: 'Service Unavailable',
+          message: 'Frontend build is unavailable. Run the client production build first.',
+        })
+      })
+    } else {
+      const assetsPrefix = path.join(resolvedDist, 'assets') + path.sep
+      app.use((req, res, next) => {
+        if (req.path === '/ws' || req.path.startsWith('/api')) {
+          next()
+          return
+        }
+        // Reject raw or encoded path traversal attempts before static lookup
+        let decodedPath
+        try {
+          decodedPath = decodeURIComponent(req.path)
+        } catch {
+          res.status(400).json({ error: 'Bad Request', message: 'Malformed request path.' })
+          return
+        }
+        if (decodedPath.includes('\0') || decodedPath.includes('\\')) {
+          res.status(400).json({ error: 'Bad Request', message: 'Invalid request path.' })
+          return
+        }
+        const candidate = path.resolve(resolvedDist, `.${decodedPath}`)
+        if (!isPathInsideDir(resolvedDist, candidate)) {
+          res.status(403).json({ error: 'Forbidden', message: 'Invalid request path.' })
+          return
+        }
+        next()
+      })
+
+      app.use(
+        express.static(resolvedDist, {
+          index: false,
+          dotfiles: 'ignore',
+          fallthrough: true,
+          setHeaders(res, filePath) {
+            if (filePath.startsWith(assetsPrefix)) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+            } else {
+              res.setHeader('Cache-Control', 'no-cache')
+            }
+          },
+        }),
+      )
+
+      app.use((req, res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          next()
+          return
+        }
+        if (req.path === '/ws' || req.path.startsWith('/api')) {
+          next()
+          return
+        }
+        if (!SPA_ROUTE_PATTERN.test(req.path)) {
+          res.status(404).json({
+            error: 'Not Found',
+            message: `No route matches ${req.method} ${req.path}`,
+          })
+          return
+        }
+        res.setHeader('Cache-Control', 'no-cache')
+        res.sendFile(indexHtmlPath)
+      })
+    }
+  }
 
   // Centralized error handler (including malformed JSON body errors)
   app.use((err, _req, res, _next) => {

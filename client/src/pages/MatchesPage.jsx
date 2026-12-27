@@ -34,7 +34,11 @@ function MatchCard({ match }) {
   }
 
   return (
-    <a href={href} className="card match-card" onClick={handleOpen}>
+    <a
+      href={href}
+      className={`card match-card${match.status === 'live' ? ' is-live' : ''}`}
+      onClick={handleOpen}
+    >
       <div className="match-card-top">
         <div className="masthead-actions">
           <StatusPill status={match.status} />
@@ -96,6 +100,7 @@ export function MatchesPage() {
   const [matches, setMatches] = useState([])
   const [status, setStatus] = useState('loading')
   const [errorMessage, setErrorMessage] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
   const [reloadToken, setReloadToken] = useState(0)
 
   useEffect(() => {
@@ -175,9 +180,40 @@ export function MatchesPage() {
 
       {status === 'ready' && matches.length > 0 ? (
         <>
+          <div className="matches-filter-bar" role="group" aria-label="Filter matches by status">
+            {[
+              { key: 'all', label: `All (${matches.length})` },
+              { key: 'live', label: `Live (${grouped.live.length})` },
+              { key: 'upcoming', label: `Upcoming (${grouped.upcoming.length})` },
+              { key: 'completed', label: `Completed (${grouped.completed.length})` },
+            ].map(({ key, label }) => (
+              <button
+                key={key}
+                type="button"
+                className={`filter-pill${statusFilter === key ? ' active' : ''}`}
+                aria-pressed={statusFilter === key}
+                onClick={() => setStatusFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           {STATUS_GROUPS.map(({ key, label }) => {
+            if (statusFilter !== 'all' && statusFilter !== key) return null
             const items = grouped[key]
-            if (items.length === 0) return null
+            if (items.length === 0) {
+              if (statusFilter === key) {
+                return (
+                  <EmptyState
+                    key={key}
+                    title={`No ${key} matches`}
+                    body="Switch back to All to browse every fixture on the slate."
+                  />
+                )
+              }
+              return null
+            }
             return (
               <div key={key} className="section-block">
                 <div className="section-heading">
@@ -195,7 +231,7 @@ export function MatchesPage() {
             )
           })}
 
-          {grouped.other.length > 0 ? (
+          {statusFilter === 'all' && grouped.other.length > 0 ? (
             <div className="section-block">
               <div className="section-heading">
                 <h2>Other Fixtures</h2>

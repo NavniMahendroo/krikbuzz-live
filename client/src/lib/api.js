@@ -9,11 +9,15 @@
  */
 
 export class ApiError extends Error {
-  constructor(message, { status = 0, code = null, retryAfterSeconds = null, details = null } = {}) {
+  constructor(
+    message,
+    { status = 0, code = null, category = null, retryAfterSeconds = null, details = null } = {},
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.category = category
     this.retryAfterSeconds = retryAfterSeconds
     this.details = details
   }
@@ -93,6 +97,7 @@ export async function apiRequest(path, { method = 'GET', body, token, signal } =
     throw new ApiError(sanitizeMessage(response.status, parsed), {
       status: response.status,
       code: parsed?.error ?? null,
+      category: typeof parsed?.category === 'string' ? parsed.category : null,
       retryAfterSeconds: parseRetryAfter(response.headers.get('retry-after')),
       details: parsed?.details ?? null,
     })
@@ -187,6 +192,37 @@ export const matchesApi = {
       body: payload ?? {},
       token,
     })
+  },
+  chat(matchId, { limit = 50, afterId = null, beforeId = null, signal } = {}) {
+    const params = new URLSearchParams()
+    if (limit !== undefined && limit !== null) params.set('limit', String(limit))
+    if (afterId !== null && afterId !== undefined) params.set('afterId', String(afterId))
+    if (beforeId !== null && beforeId !== undefined) params.set('beforeId', String(beforeId))
+    const qs = params.toString()
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/chat${qs ? `?${qs}` : ''}`, {
+      signal,
+    })
+  },
+  // Non-idempotent & rate-limited (5 / 10s per user): callers must NEVER auto-retry.
+  sendChat(matchId, { text }, { token, signal } = {}) {
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
+      method: 'POST',
+      body: { text },
+      token,
+      signal,
+    })
+  },
+  deleteChat(matchId, messageId, { reason = null, token, signal } = {}) {
+    const body = reason ? { reason } : {}
+    return apiRequest(
+      `/api/matches/${encodeURIComponent(matchId)}/chat/${encodeURIComponent(String(messageId))}`,
+      {
+        method: 'DELETE',
+        body,
+        token,
+        signal,
+      },
+    )
   },
 }
 

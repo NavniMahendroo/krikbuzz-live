@@ -271,7 +271,7 @@ export function AskMatchPanel({ match, token }) {
   const showSimulated = Boolean(result?.isSimulated ?? match.isSimulated)
 
   return (
-    <section className="card ask-panel" aria-label="Ask Match assistant">
+    <section className="card ask-panel" aria-label="Ask Match assistant" aria-busy={submitting}>
       <div className="analytics-card-header">
         <div>
           <p className="page-kicker">Grounded Assistant</p>
@@ -346,6 +346,7 @@ export function AskMatchPanel({ match, token }) {
             type="submit"
             className="btn btn-primary"
             disabled={submitting || !isFormValid}
+            aria-busy={submitting}
           >
             {submitting ? 'Asking match data…' : 'Ask Match'}
           </button>

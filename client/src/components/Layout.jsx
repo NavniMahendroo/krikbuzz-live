@@ -20,14 +20,52 @@ function handleNavClick(event, to, onNavigate) {
   if (onNavigate) onNavigate()
 }
 
+const LANDING_NAV_ITEMS = [
+  { id: 'spotlight', label: 'Live' },
+  { id: 'decoded', label: 'Analytics' },
+  { id: 'commentary', label: 'Commentary' },
+  { id: 'predictions', label: 'Predictions' },
+  { id: 'fans', label: 'Community' },
+]
+
+function handleSectionClick(event, sectionId, onNavigate) {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return
+  }
+  event.preventDefault()
+  if (onNavigate) onNavigate()
+  const el = document.getElementById(sectionId)
+  if (el) {
+    const prefersReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    el.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' })
+    try {
+      window.history.replaceState({}, '', `#${sectionId}`)
+    } catch {
+      // Ignore hash update errors
+    }
+  }
+}
+
 export function Layout({ route, children }) {
   const { user, loading, logout } = useAuth()
   const { isDark, toggleTheme } = useTheme()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuToggleRef = useRef(null)
 
-  const matchesActive = route.name === 'home' || route.name === 'match'
+  const homeActive = route.name === 'home'
+  const matchesActive = route.name === 'matches' || route.name === 'match'
   const leaderboardActive = route.name === 'leaderboard'
+  const isFullBleed = route.name === 'home'
+  const isPublicLanding = route.name === 'home' && !user
   const closeMenu = () => setMenuOpen(false)
 
   useEffect(() => {
@@ -81,23 +119,49 @@ export function Layout({ route, children }) {
             <span className="brand-edition">Editorial Matchday</span>
           </a>
 
-          <nav className="nav-desktop" aria-label="Primary navigation">
-            <a
-              href="/"
-              className={`nav-link${matchesActive ? ' active' : ''}`}
-              aria-current={matchesActive ? 'page' : undefined}
-              onClick={(e) => handleNavClick(e, '/', closeMenu)}
-            >
-              Matches
-            </a>
-            <a
-              href="/leaderboard"
-              className={`nav-link${leaderboardActive ? ' active' : ''}`}
-              aria-current={leaderboardActive ? 'page' : undefined}
-              onClick={(e) => handleNavClick(e, '/leaderboard', closeMenu)}
-            >
-              Leaderboard
-            </a>
+          <nav
+            className="nav-desktop"
+            aria-label={isPublicLanding ? 'Landing page sections' : 'Primary navigation'}
+          >
+            {isPublicLanding ? (
+              LANDING_NAV_ITEMS.map(({ id, label }) => (
+                <a
+                  key={id}
+                  href={`#${id}`}
+                  className="nav-link"
+                  onClick={(e) => handleSectionClick(e, id, closeMenu)}
+                >
+                  {label}
+                </a>
+              ))
+            ) : (
+              <>
+                <a
+                  href="/"
+                  className={`nav-link${homeActive ? ' active' : ''}`}
+                  aria-current={homeActive ? 'page' : undefined}
+                  onClick={(e) => handleNavClick(e, '/', closeMenu)}
+                >
+                  Home
+                </a>
+                <a
+                  href="/matches"
+                  className={`nav-link${matchesActive ? ' active' : ''}`}
+                  aria-current={matchesActive ? 'page' : undefined}
+                  onClick={(e) => handleNavClick(e, '/matches', closeMenu)}
+                >
+                  Matches
+                </a>
+                <a
+                  href="/leaderboard"
+                  className={`nav-link${leaderboardActive ? ' active' : ''}`}
+                  aria-current={leaderboardActive ? 'page' : undefined}
+                  onClick={(e) => handleNavClick(e, '/leaderboard', closeMenu)}
+                >
+                  Leaderboard
+                </a>
+              </>
+            )}
           </nav>
 
           <div className="masthead-actions">
@@ -156,22 +220,45 @@ export function Layout({ route, children }) {
         {menuOpen ? (
           <nav id="mobile-nav" className="nav-mobile" aria-label="Mobile navigation">
             <div className="container nav-mobile-inner">
-              <a
-                href="/"
-                className={`nav-link${matchesActive ? ' active' : ''}`}
-                aria-current={matchesActive ? 'page' : undefined}
-                onClick={(e) => handleNavClick(e, '/', closeMenu)}
-              >
-                Matches
-              </a>
-              <a
-                href="/leaderboard"
-                className={`nav-link${leaderboardActive ? ' active' : ''}`}
-                aria-current={leaderboardActive ? 'page' : undefined}
-                onClick={(e) => handleNavClick(e, '/leaderboard', closeMenu)}
-              >
-                Leaderboard
-              </a>
+              {isPublicLanding ? (
+                LANDING_NAV_ITEMS.map(({ id, label }) => (
+                  <a
+                    key={id}
+                    href={`#${id}`}
+                    className="nav-link"
+                    onClick={(e) => handleSectionClick(e, id, closeMenu)}
+                  >
+                    {label}
+                  </a>
+                ))
+              ) : (
+                <>
+                  <a
+                    href="/"
+                    className={`nav-link${homeActive ? ' active' : ''}`}
+                    aria-current={homeActive ? 'page' : undefined}
+                    onClick={(e) => handleNavClick(e, '/', closeMenu)}
+                  >
+                    Home
+                  </a>
+                  <a
+                    href="/matches"
+                    className={`nav-link${matchesActive ? ' active' : ''}`}
+                    aria-current={matchesActive ? 'page' : undefined}
+                    onClick={(e) => handleNavClick(e, '/matches', closeMenu)}
+                  >
+                    Matches
+                  </a>
+                  <a
+                    href="/leaderboard"
+                    className={`nav-link${leaderboardActive ? ' active' : ''}`}
+                    aria-current={leaderboardActive ? 'page' : undefined}
+                    onClick={(e) => handleNavClick(e, '/leaderboard', closeMenu)}
+                  >
+                    Leaderboard
+                  </a>
+                </>
+              )}
               {user ? (
                 <>
                   <div className="nav-link" aria-label="Signed in account">
@@ -199,16 +286,62 @@ export function Layout({ route, children }) {
         ) : null}
       </header>
 
-      <main id="main-content" className="main-content container">
+      <main id="main-content" className={isFullBleed ? 'main-content main-full-bleed' : 'main-content container'}>
         {children}
       </main>
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <p>Krikbuzz Live — Editorial Matchday edition.</p>
-          <p>
-            Fixtures labeled &ldquo;Simulated&rdquo; are local demo matches and do not
-            represent live international cricket.
+          <div className="footer-brand-col">
+            <div className="footer-brand">
+              <span className="brand-mark" aria-hidden="true">
+                K
+              </span>
+              <span className="brand-wordmark">Krikbuzz Live</span>
+            </div>
+            <p className="footer-note">
+              Fixtures labeled &ldquo;Simulated&rdquo; are local demo matches and do not
+              represent live international cricket. Win probability is a heuristic estimate
+              (heuristic-t20-v1), not calibrated AI.
+            </p>
+          </div>
+
+          <nav className="footer-nav" aria-label="Footer navigation">
+            {isPublicLanding ? (
+              <>
+                {LANDING_NAV_ITEMS.map(({ id, label }) => (
+                  <a
+                    key={id}
+                    href={`#${id}`}
+                    onClick={(e) => handleSectionClick(e, id)}
+                  >
+                    {label}
+                  </a>
+                ))}
+                <a href="/auth" onClick={(e) => handleNavClick(e, '/auth')}>
+                  Sign in
+                </a>
+              </>
+            ) : (
+              <>
+                <a href="/" onClick={(e) => handleNavClick(e, '/')}>
+                  Home
+                </a>
+                <a href="/matches" onClick={(e) => handleNavClick(e, '/matches')}>
+                  Matches
+                </a>
+                <a href="/leaderboard" onClick={(e) => handleNavClick(e, '/leaderboard')}>
+                  Leaderboard
+                </a>
+                <a href="/auth" onClick={(e) => handleNavClick(e, '/auth')}>
+                  {user ? 'Account' : 'Sign in'}
+                </a>
+              </>
+            )}
+          </nav>
+
+          <p className="footer-stack">
+            React · Vite · Express · WebSockets · SQLite · Gemini API
           </p>
         </div>
       </footer>
