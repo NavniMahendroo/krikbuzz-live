@@ -3,7 +3,7 @@ import express from 'express'
 import helmet from 'helmet'
 import { checkDatabaseReady } from './db/connection.js'
 import { getMigrationStatus } from './db/migrate.js'
-import { createAuthMiddleware } from './middleware/auth.js'
+import { createAuthMiddleware, extractBearerToken } from './middleware/auth.js'
 import { createAuthRouter } from './routes/authRoutes.js'
 import { createChatRouter } from './routes/chatRoutes.js'
 import { createMatchRouter } from './routes/matchRoutes.js'
@@ -11,7 +11,10 @@ import {
   createLeaderboardRouter,
   createMatchPredictionRouter,
 } from './routes/predictionRoutes.js'
-import { resolveJwtSecret } from './services/authService.js'
+import { createAskMatchService } from './services/askMatchService.js'
+import { resolveJwtSecret, verifyAccessToken } from './services/authService.js'
+import { createCommentaryWorker } from './services/commentaryService.js'
+import { createGeminiClient } from './services/geminiClient.js'
 import { createMatchEventBus } from './services/matchEventBus.js'
 import { createModerationService } from './services/moderationService.js'
 import { createWsTicketService } from './services/wsTicketService.js'
@@ -35,10 +38,50 @@ export function createApp({ db, config, options = {} }) {
       model: config.geminiModel,
       timeoutMs: config.chatModerationTimeoutMs,
     })
+  const geminiClient =
+    options.geminiClient ??
+    createGeminiClient({
+      apiKey: config.geminiApiKey,
+      model: config.geminiModel,
+      timeoutMs: config.aiRequestTimeoutMs,
+    })
+  const askMatchService =
+    options.askMatchService ?? createAskMatchService({ geminiClient })
+
+  // Attach async commentary worker only when explicitly injected or when Gemini is configured
+  // (respect explicit `options.attachCommentaryWorker === false` to keep Ask-only tests isolated)
+  let commentaryWorker = options.commentaryWorker ?? null
+  if (
+    !commentaryWorker &&
+    options.attachCommentaryWorker !== false &&
+    (options.attachCommentaryWorker === true || geminiClient.isConfigured)
+  ) {
+    commentaryWorker = createCommentaryWorker({
+      db,
+      matchEventBus,
+      geminiClient,
+      options: options.commentary,
+    })
+    commentaryWorker.start()
+  }
+
+  const findUserIdStmt = db.prepare('SELECT id FROM users WHERE id = ?')
+  const tryAuthenticateUserId = (req) => {
+    const token = extractBearerToken(req.headers.authorization)
+    if (!token) return null
+    try {
+      const claims = verifyAccessToken(token, jwtSecret)
+      const row = findUserIdStmt.get(claims.userId)
+      return row ? row.id : null
+    } catch {
+      return null
+    }
+  }
 
   app.locals.auth = { requireAuth, requireRole }
   app.locals.matchEventBus = matchEventBus
   app.locals.wsTicketService = wsTicketService
+  app.locals.commentaryWorker = commentaryWorker
 
   app.disable('x-powered-by')
   app.use(helmet())
@@ -98,14 +141,17 @@ export function createApp({ db, config, options = {} }) {
     }),
   )
 
-  // Match centre routes (/api/matches, /:id, /:id/balls, /:id/start, /:id/simulate)
+  // Match centre routes (/api/matches, /:id, /:id/balls, /:id/analytics, /:id/commentary, /:id/ask, /:id/start, /:id/simulate)
   app.use(
     '/api/matches',
     createMatchRouter({
       db,
       matchEventBus,
+      askMatchService,
+      tryAuthenticateUserId,
       requireAuth,
       requireRole,
+      options: options.matches,
     }),
   )
 

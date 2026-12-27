@@ -12,6 +12,7 @@ const SHUTDOWN_TIMEOUT_MS = 10_000
 let db = null
 let server = null
 let wsServer = null
+let commentaryWorker = null
 let dbClosed = false
 let shuttingDown = false
 let finalized = false
@@ -49,6 +50,7 @@ function handleStartupFailure(event, err) {
       message: err instanceof Error ? err.message : String(err),
     }),
   )
+  commentaryWorker?.stop?.()
   wsServer?.forceClose?.()
   closeDbSafely()
   process.exit(1)
@@ -74,6 +76,9 @@ async function shutdown(signal) {
     finalizeShutdown(1, null)
   }, SHUTDOWN_TIMEOUT_MS)
   forceTimer.unref()
+
+  // Stop background commentary worker before closing WS/HTTP/SQLite
+  commentaryWorker?.stop?.()
 
   // 1-6: Stop accepting WS upgrades, unsubscribe bus, stop heartbeat, close WS clients (1001), close WSS
   if (wsServer) {
@@ -120,6 +125,7 @@ async function start() {
     const migrationResult = runMigrations(db)
     await provisionAdmin(db, config.adminBootstrap)
     const app = createApp({ db, config })
+    commentaryWorker = app.locals.commentaryWorker ?? null
 
     server = http.createServer(app)
     wsServer = createMatchWebSocketServer({

@@ -1,6 +1,8 @@
 import express from 'express'
 import { z } from 'zod'
+import { createRateLimiter } from '../middleware/rateLimit.js'
 import { getMatchAnalytics } from '../services/analyticsService.js'
+import { getMatchCommentary } from '../services/commentaryService.js'
 import {
   getBallsSince,
   getMatchDetail,
@@ -23,6 +25,36 @@ const limitQuery = z
   .regex(/^\d+$/, 'limit must be a positive integer.')
   .transform((v) => Number(v))
   .refine((v) => Number.isInteger(v) && v >= 1 && v <= 500, 'limit must be between 1 and 500.')
+
+const commentaryLimitQuery = z
+  .string()
+  .regex(/^\d+$/, 'limit must be a positive integer.')
+  .transform((v) => Number(v))
+  .refine((v) => Number.isInteger(v) && v >= 1 && v <= 100, 'limit must be between 1 and 100.')
+
+function hasDisallowedControlChar(value) {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 8 || code === 11 || code === 12 || (code >= 14 && code <= 31) || code === 127) {
+      return true
+    }
+  }
+  return false
+}
+
+const askBodySchema = z
+  .object({
+    question: z
+      .string()
+      .trim()
+      .min(3, 'Question must be at least 3 characters long.')
+      .max(400, 'Question must be at most 400 characters long.')
+      .refine(
+        (value) => !hasDisallowedControlChar(value),
+        'Question contains invalid control characters.',
+      ),
+  })
+  .strict()
 
 const startMatchBodySchema = z
   .object({
@@ -112,8 +144,37 @@ function sendValidationError(res, zodError) {
  * - GET  /api/matches/:id
  * - POST /api/matches/:id/start (admin-only)
  */
-export function createMatchRouter({ db, matchEventBus, requireAuth, requireRole }) {
+export function createMatchRouter({
+  db,
+  matchEventBus,
+  askMatchService,
+  tryAuthenticateUserId,
+  requireAuth,
+  requireRole,
+  options = {},
+}) {
   const router = express.Router()
+
+  const askRateLimit = createRateLimiter({
+    windowMs: options.askRateLimit?.windowMs ?? 60_000,
+    maxRequests: options.askRateLimit?.maxRequests ?? 10,
+    message: 'Too many Ask Match requests. Please try again later.',
+    keyGenerator: (req) => {
+      if (typeof req.askUserId === 'number' && req.askUserId > 0) {
+        return `user:${req.askUserId}`
+      }
+      return req.ip || req.socket?.remoteAddress || 'unknown'
+    },
+  })
+
+  function attachOptionalAskUser(req, _res, next) {
+    if (typeof tryAuthenticateUserId === 'function') {
+      req.askUserId = tryAuthenticateUserId(req)
+    } else {
+      req.askUserId = null
+    }
+    next()
+  }
 
   router.get('/', (_req, res) => {
     const matches = listMatches(db)
@@ -138,6 +199,94 @@ export function createMatchRouter({ db, matchEventBus, requireAuth, requireRole 
     }
     const analytics = getMatchAnalytics(db, parsedId.data)
     res.status(200).json(analytics)
+  })
+
+  router.get('/:id/commentary', (req, res) => {
+    const parsedId = matchIdSchema.safeParse(req.params.id)
+    if (!parsedId.success) {
+      sendValidationError(res, parsedId.error)
+      return
+    }
+
+    let sinceSeq = 0
+    if (req.query.sinceSeq !== undefined) {
+      if (typeof req.query.sinceSeq !== 'string') {
+        res.status(400).json({
+          error: 'Validation Error',
+          message: 'sinceSeq must be provided once.',
+          details: [{ field: 'sinceSeq', message: 'Invalid sinceSeq query parameter.' }],
+        })
+        return
+      }
+      const parsedSince = nonNegIntQuery.safeParse(req.query.sinceSeq)
+      if (!parsedSince.success) {
+        sendValidationError(res, parsedSince.error)
+        return
+      }
+      sinceSeq = parsedSince.data
+    }
+
+    let limit = 50
+    if (req.query.limit !== undefined) {
+      if (typeof req.query.limit !== 'string') {
+        res.status(400).json({
+          error: 'Validation Error',
+          message: 'limit must be provided once.',
+          details: [{ field: 'limit', message: 'Invalid limit query parameter.' }],
+        })
+        return
+      }
+      const parsedLimit = commentaryLimitQuery.safeParse(req.query.limit)
+      if (!parsedLimit.success) {
+        sendValidationError(res, parsedLimit.error)
+        return
+      }
+      limit = parsedLimit.data
+    }
+
+    const result = getMatchCommentary(db, parsedId.data, { sinceSeq, limit })
+    res.status(200).json(result)
+  })
+
+  router.post('/:id/ask', attachOptionalAskUser, (req, res, next) => {
+    const parsedId = matchIdSchema.safeParse(req.params.id)
+    if (!parsedId.success) {
+      sendValidationError(res, parsedId.error)
+      return
+    }
+
+    const rawBody = req.body && typeof req.body === 'object' ? req.body : {}
+    const parsedBody = askBodySchema.safeParse(rawBody)
+    if (!parsedBody.success) {
+      sendValidationError(res, parsedBody.error)
+      return
+    }
+
+    const matchExists = db.prepare('SELECT id FROM matches WHERE id = ?').get(parsedId.data)
+    if (!matchExists) {
+      res.status(404).json({
+        error: 'Not Found',
+        message: `Match '${parsedId.data}' was not found.`,
+      })
+      return
+    }
+
+    req.validatedAsk = { matchId: parsedId.data, question: parsedBody.data.question }
+    next()
+  }, askRateLimit, async (req, res) => {
+    if (!askMatchService) {
+      res.status(503).json({
+        error: 'Service Unavailable',
+        message: 'Ask Match AI is temporarily unavailable. Please try again later.',
+      })
+      return
+    }
+    const result = await askMatchService.askMatch(
+      db,
+      req.validatedAsk.matchId,
+      req.validatedAsk.question,
+    )
+    res.status(200).json(result)
   })
 
   router.get('/:id/balls', (req, res) => {

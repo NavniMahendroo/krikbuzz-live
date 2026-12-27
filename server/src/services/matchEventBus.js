@@ -21,6 +21,10 @@ export function createMatchEventBus() {
   const analyticsEmitter = new EventEmitter()
   analyticsEmitter.setMaxListeners(50)
 
+  // Separate emitter for async AI commentary updates (never touches `onAny` or match_events.seq).
+  const commentaryEmitter = new EventEmitter()
+  commentaryEmitter.setMaxListeners(50)
+
   function invokeSafely(listener, event) {
     try {
       listener(event)
@@ -61,6 +65,22 @@ export function createMatchEventBus() {
           event: 'analytics_event_listener_error',
           matchId: event?.matchId ?? null,
           lastEventSeq: event?.lastEventSeq ?? null,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      )
+    }
+  }
+
+  function invokeCommentarySafely(listener, event) {
+    try {
+      listener(event)
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: 'commentary_event_listener_error',
+          matchId: event?.matchId ?? null,
+          seq: event?.seq ?? null,
+          status: event?.status ?? null,
           message: err instanceof Error ? err.message : String(err),
         }),
       )
@@ -118,6 +138,19 @@ export function createMatchEventBus() {
       const listeners = analyticsEmitter.listeners('analytics')
       for (const listener of listeners) {
         invokeAnalyticsSafely(listener, event)
+      }
+    },
+    onCommentary(listener) {
+      commentaryEmitter.on('commentary', listener)
+      return () => commentaryEmitter.off('commentary', listener)
+    },
+    offCommentary(listener) {
+      commentaryEmitter.off('commentary', listener)
+    },
+    emitCommentaryEvent(event) {
+      const listeners = commentaryEmitter.listeners('commentary')
+      for (const listener of listeners) {
+        invokeCommentarySafely(listener, event)
       }
     },
   }

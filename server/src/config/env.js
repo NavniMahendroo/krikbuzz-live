@@ -138,6 +138,15 @@ const envSchema = z
         .max(15000, 'CHAT_MODERATION_TIMEOUT_MS must be at most 15000 ms.')
         .default(5000),
     ),
+    AI_REQUEST_TIMEOUT_MS: z.preprocess(
+      emptyToUndefined,
+      z.coerce
+        .number()
+        .int('AI_REQUEST_TIMEOUT_MS must be an integer.')
+        .min(500, 'AI_REQUEST_TIMEOUT_MS must be at least 500 ms.')
+        .max(20000, 'AI_REQUEST_TIMEOUT_MS must be at most 20000 ms.')
+        .default(8000),
+    ),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {
@@ -240,6 +249,7 @@ export function parseEnv(rawEnv = process.env) {
     geminiApiKey: env.GEMINI_API_KEY ?? null,
     geminiModel: env.GEMINI_MODEL ?? null,
     chatModerationTimeoutMs: env.CHAT_MODERATION_TIMEOUT_MS,
+    aiRequestTimeoutMs: env.AI_REQUEST_TIMEOUT_MS,
     repoRoot: REPO_ROOT,
   })
 }

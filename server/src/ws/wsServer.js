@@ -131,6 +131,7 @@ export function createMatchWebSocketServer({
   let unsubscribeBus = null
   let unsubscribeChat = null
   let unsubscribeAnalytics = null
+  let unsubscribeCommentary = null
   let closePromise = null
 
   function isOriginAllowed(originHeader) {
@@ -686,6 +687,11 @@ export function createMatchWebSocketServer({
     typeof matchEventBus.onAnalytics === 'function'
       ? matchEventBus.onAnalytics(handleSideChannelEvent)
       : null
+  // Register separate async AI commentary channel listener
+  unsubscribeCommentary =
+    typeof matchEventBus.onCommentary === 'function'
+      ? matchEventBus.onCommentary(handleSideChannelEvent)
+      : null
 
   heartbeatTimer = setInterval(() => {
     for (const room of Array.from(clientsByMatch.values())) {
@@ -723,6 +729,7 @@ export function createMatchWebSocketServer({
       busSubscribed: unsubscribeBus !== null,
       chatSubscribed: unsubscribeChat !== null,
       analyticsSubscribed: unsubscribeAnalytics !== null,
+      commentarySubscribed: unsubscribeCommentary !== null,
     }
   }
 
@@ -749,6 +756,10 @@ export function createMatchWebSocketServer({
     if (unsubscribeAnalytics) {
       unsubscribeAnalytics()
       unsubscribeAnalytics = null
+    }
+    if (unsubscribeCommentary) {
+      unsubscribeCommentary()
+      unsubscribeCommentary = null
     }
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer)
@@ -784,6 +795,10 @@ export function createMatchWebSocketServer({
     if (unsubscribeAnalytics) {
       unsubscribeAnalytics()
       unsubscribeAnalytics = null
+    }
+    if (unsubscribeCommentary) {
+      unsubscribeCommentary()
+      unsubscribeCommentary = null
     }
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer)
