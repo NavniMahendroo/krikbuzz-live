@@ -117,10 +117,48 @@ export const authApi = {
   logout(token) {
     return apiRequest('/api/auth/logout', { method: 'POST', token })
   },
+  wsTicket(token, { matchId, signal } = {}) {
+    const body = matchId ? { matchId } : {}
+    return apiRequest('/api/auth/ws-ticket', { method: 'POST', token, body, signal })
+  },
 }
 
 export const matchesApi = {
   list({ signal } = {}) {
     return apiRequest('/api/matches', { signal })
+  },
+  detail(matchId, { signal } = {}) {
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}`, { signal })
+  },
+  balls(matchId, { since = 0, limit = 200, signal } = {}) {
+    const params = new URLSearchParams({
+      since: String(since),
+      limit: String(limit),
+    })
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/balls?${params}`, { signal })
+  },
+  commentary(matchId, { sinceSeq = 0, limit = 100, signal } = {}) {
+    const params = new URLSearchParams({
+      sinceSeq: String(sinceSeq),
+      limit: String(limit),
+    })
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/commentary?${params}`, {
+      signal,
+    })
+  },
+  start(matchId, payload, token) {
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/start`, {
+      method: 'POST',
+      body: payload ?? {},
+      token,
+    })
+  },
+  // Non-idempotent: callers must NEVER automatically retry ambiguous/failed calls.
+  simulate(matchId, payload, token) {
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/simulate`, {
+      method: 'POST',
+      body: payload ?? {},
+      token,
+    })
   },
 }

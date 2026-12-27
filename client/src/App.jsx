@@ -1,6 +1,7 @@
 import { Layout } from './components/Layout.jsx'
 import { navigate, useRoute } from './lib/router.js'
 import { AuthPage } from './pages/AuthPage.jsx'
+import { MatchCentrePage } from './pages/MatchCentrePage.jsx'
 import { MatchesPage } from './pages/MatchesPage.jsx'
 
 function BackToMatchesLink() {
@@ -43,13 +44,7 @@ export function App() {
   } else if (route.name === 'auth') {
     content = <AuthPage />
   } else if (route.name === 'match') {
-    content = (
-      <ReservedRouteView
-        kicker="Stage 9B"
-        title="Match centre coming next"
-        body={`Route reserved for match "${route.params.id}". Live scoreboard, WebSocket ball feed, commentary, and scorecard arrive in Stage 9B.`}
-      />
-    )
+    content = <MatchCentrePage key={route.params.id} matchId={route.params.id} />
   } else if (route.name === 'leaderboard') {
     content = (
       <ReservedRouteView
