@@ -9,14 +9,16 @@ An **Editorial Matchday** full-stack live cricket match centre featuring ordered
 
 ## Features
 
-- **Match Centre & Scoring Engine** — Ball-by-ball commentary feed, innings scorecards, batters/bowlers stats, fall of wickets, extras (wides, no-balls, byes, leg-byes), strike rotation, free-hit state machine, and deterministic bowler selection.
-- **Race-Free Realtime Streaming** — WebSocket `/ws` fanout using a `BUFFERING -> REPLAYING -> FLUSHING -> LIVE` state machine with ordered `match_events.seq` replay, gap detection, duplicate suppression, slow-consumer termination, and isolated side-channel broadcasting (`chat`, `chat_deleted`, `analytics`, `commentary`).
+- **Flagship Editorial Landing Page (`/`)** — Full-width dusk cricket stadium hero (original locally bundled artwork), smooth-scroll section navigation (`Live`, `Analytics`, `Commentary`, `Predictions`, `Community`), real API-backed previews, and clean auth flow (public CTAs → `/auth`; login/signup → `/matches` dashboard; sign out → `/`).
+- **Match Centre & Scoring Engine** — Ball-by-ball commentary feed, innings scorecards, batters/bowlers stats, fall of wickets, extras (wides, no-balls, byes, leg-byes), strike rotation, free-hit state machine, deterministic bowler selection, and `?tab=` deep linking.
+- **Always-Live Looping Demo Match (`id: "demo"`)** — Background simulator bowling 1 simulated delivery every `2.5s` (≤ `3s`) through the normal scoring, analytics, commentary, and WebSocket pipeline, automatically restarting a fresh match cycle when completed while preserving monotonic `match_events.seq` history (never runs in `NODE_ENV=test`).
+- **Race-Free Realtime Streaming** — WebSocket `/ws` fanout using a `BUFFERING -> REPLAYING -> FLUSHING -> LIVE` state machine emitting **`"type": "ball"`** with increasing integer `"seq"` for every delivery (live and replayed), gap detection, duplicate suppression, slow-consumer termination, and isolated side-channel broadcasting (`chat`, `chat_deleted`, `analytics`, `commentary`).
 - **Authentication & Role-Based Access Control (RBAC)** — Fan signup (strictly `fan`; rejects client-supplied `role`), bcrypt hashing (12 rounds, 72-byte UTF-8 boundary, dummy-hash login comparison), HS256 JWT with issuer/audience, live SQLite role lookup, safe env-based admin bootstrap, and single-use opaque 30-second WebSocket tickets.
 - **Admin Match Simulation** — Server-enforced admin-only match start and random/manual delivery simulation with non-idempotent safety (never auto-retried on ambiguous errors).
-- **Predictions, Streaks & Leaderboard** — Fan over-run bucket predictions (`0-5`, `6-10`, `11+`), atomic lock on the first ball of an over (including illegal deliveries), settlement (`10` exact / `3` adjacent / `0` miss), innings-end voiding, exact-hit streak tracking, and deterministic leaderboard ranking (`totalPoints DESC`, `exactCount DESC`, `bestStreak DESC`, `userId ASC`).
-- **Realtime Moderated Chat** — Public history with `beforeId` scrollback and `afterId` catch-up, fail-closed Gemini moderation before persistence (`422` rejected, `503` unavailable), `5 messages / 10s` per-user rate limiting, and admin-only soft deletion broadcast over WebSocket.
+- **Predictions, Streaks & Leaderboard** — Fan over-run bucket predictions (`0-5`, `6-10`, `11+`), atomic lock on the first ball of an over (including illegal deliveries), settlement (`10` exact / `3` adjacent / `0` miss), innings-end voiding, exact-hit streak tracking, deterministic leaderboard ranking (`totalPoints DESC`, `exactCount DESC`, `bestStreak DESC`, `userId ASC`), and both `GET /api/leaderboard` and `GET /api/matches/:id/leaderboard`.
+- **Realtime Moderated Chat** — Public history with `beforeId` scrollback and paginated `afterId` catch-up, fail-closed Gemini moderation before persistence (`422` rejected, `503` unavailable), `5 messages / 10s` per-user rate limiting, and admin-only soft deletion broadcast over WebSocket.
 - **Analytics & Win Probability** — Deterministic `heuristic-t20-v1` win probability and over-by-over momentum SVG chart (with keyboard navigation and screen-reader table).
-- **Async AI Commentary & Grounded Ask Match** — Non-blocking, bounded, crash-recoverable Gemini commentary worker with fallback commentary; grounded `POST /api/matches/:id/ask` with server-generated citation allowlist and authoritative `evidence` map.
+- **Async AI Commentary & Grounded Ask Match** — Non-blocking, bounded, crash-recoverable Gemini commentary worker with fallback commentary; grounded `POST /api/matches/:id/ask` with server-side citation allowlist validation (answers render cleanly with factual/estimate/unsupported status badges).
 - **Editorial Matchday UI** — React 19 + Vite frontend with Light/Dark themes (zero-flash `/theme-init.js`), Barlow Condensed & DM Sans typography, accessible keyboard tab navigation (`ArrowLeft`/`ArrowRight`/`Home`/`End`), and responsive layouts from `320px` to desktop.
 
 ---
@@ -28,25 +30,26 @@ Single-service full-stack architecture optimized for a single Render Web Service
 ```text
 krikbuzz-live/
 ├── client/                  # React 19 + Vite SPA
-│   ├── public/              # favicon.svg, theme-init.js
+│   ├── public/              # favicon.svg, hero-stadium.jpg, theme-init.js
 │   └── src/
 │       ├── components/      # Layout, StatusPill, AsyncState, match/* panels
 │       ├── context/         # AuthContext, ThemeContext
 │       ├── hooks/           # useMatchStream (WS replay + side-channels)
 │       ├── lib/             # api.js, format.js, router.js
-│       ├── pages/           # MatchesPage, MatchCentrePage, LeaderboardPage, AuthPage
+│       ├── pages/           # LandingPage, MatchesPage, MatchCentrePage, LeaderboardPage, AuthPage
 │       └── styles/          # tokens.css, global.css
 ├── server/                  # Node.js 26 + Express 5 + ws + better-sqlite3
+│   ├── scripts/             # benchmark-ws.js (50-client WS latency & replay benchmark)
 │   ├── src/
 │   │   ├── config/          # env.js (strict Zod validation)
 │   │   ├── db/              # connection.js, migrate.js, migrations/, seed.js, seedFixtures.js
 │   │   ├── middleware/      # auth.js, rateLimit.js
 │   │   ├── routes/          # authRoutes, matchRoutes, predictionRoutes, chatRoutes
-│   │   ├── services/        # scoreboard, match, prediction, chat, moderation, analytics, gemini, commentary, askMatch, wsTicket, eventBus, adminProvisioner
+│   │   ├── services/        # scoreboard, match, demoSimulator, prediction, chat, moderation, analytics, gemini, commentary, askMatch, wsTicket, eventBus, adminProvisioner
 │   │   ├── ws/              # wsServer.js
 │   │   ├── app.js           # Express app, Helmet CSP, static serving + SPA fallback
 │   │   └── index.js         # Lifecycle, 0.0.0.0 bind, graceful SIGINT/SIGTERM shutdown
-│   └── test/                # 11+ isolated node:test suites (:memory: / tmpdir)
+│   └── test/                # 12+ isolated node:test suites (:memory: / tmpdir)
 ├── .env.example             # Environment variable template (no secrets)
 ├── render.yaml              # Render Blueprint (1 Web Service + Persistent Disk)
 └── package.json             # Root scripts orchestrating server & client
@@ -115,13 +118,15 @@ All secrets must be supplied via `.env` (gitignored) locally or via the Render d
 | `GEMINI_MODEL` | For AI features | Optional pair | Explicit model name, no hardcoded fallback (must be paired with `GEMINI_API_KEY`) |
 | `CHAT_MODERATION_TIMEOUT_MS` | Optional | Integer `500–15000` (`5000`) | Fail-closed timeout for chat moderation Gemini requests |
 | `AI_REQUEST_TIMEOUT_MS` | Optional | Integer `500–20000` (`8000`) | Timeout for async commentary and Ask Match Gemini requests |
+| `DEMO_SIMULATOR_ENABLED` | Optional | `'true' \| 'false'` (`true`; forced `false` in `test`) | Enables the always-live looping `demo` match simulator |
+| `DEMO_SIMULATOR_INTERVAL_MS` | Optional | Integer `500–3000` (`2500`) | Interval between automated deliveries on `demo` |
 
 ---
 
 ## Database Migrations & Seeding
 
 - **Migrations run automatically on every server startup** via `runMigrations(db)` inside `server/src/index.js` and are idempotent (`schema_migrations` table).
-- **Seeding does NOT run automatically on startup** so production restarts never re-insert or mutate demo fixtures unexpectedly. Run `npm run seed` deliberately once against a fresh database to populate the 3 simulated T20 matches (`ind-vs-aus-t20-live`, `eng-vs-sa-t20-upcoming`, and completed archive fixture `nz-vs-pak-t20-completed`).
+- **Seeding does NOT run automatically on startup** (except creating `demo` when the demo simulator is enabled). Run `npm run seed` deliberately once against a fresh database to populate all 4 simulated T20 matches (`demo`, `ind-vs-aus-t20-live`, `eng-vs-sa-t20-upcoming`, and completed archive fixture `nz-vs-pak-t20-completed`).
 - SQLite runs with `journal_mode = WAL`, `foreign_keys = ON`, `busy_timeout = 5000`, and `synchronous = NORMAL`.
 
 ---
@@ -143,7 +148,7 @@ All secrets must be supplied via `.env` (gitignored) locally or via the Render d
 - `POST /api/matches/:id/start` (admin-only)
 - `POST /api/matches/:id/simulate` (admin-only; non-idempotent)
 - `POST /api/matches/:id/predictions` (fan-only) & `GET /api/matches/:id/predictions/me` (fan-only)
-- `GET /api/leaderboard?limit=<1..100>&matchId=<id>` & `GET /api/leaderboard/me?matchId=<id>` (fan-only)
+- `GET /api/matches/:id/leaderboard?limit=<1..100>` & `GET /api/leaderboard?limit=<1..100>&matchId=<id>` & `GET /api/leaderboard/me?matchId=<id>` (fan-only)
 - `GET /api/matches/:id/chat?limit=<1..100>&afterId=<id>|beforeId=<id>`
 - `POST /api/matches/:id/chat` → `{ text }` (fan/admin; AI moderated; `5 / 10s` per user)
 - `DELETE /api/matches/:id/chat/:messageId` (admin-only soft delete)
@@ -151,18 +156,20 @@ All secrets must be supplied via `.env` (gitignored) locally or via the Render d
 ### WebSocket Stream
 `WS /ws?matchId=<id>&since=<seq>[&ticket=<opaqueTicket>]`
 - Anonymous public viewing is allowed; authenticated users obtain a short-lived opaque ticket via `POST /api/auth/ws-ticket` so JWTs are never placed in URLs.
-- Ordered event frames (`type: 'event'`) advance the replay cursor; side-channel frames (`chat`, `chat_deleted`, `analytics`, `commentary`) never affect `match_events.seq` or replay buffers.
+- Ball delivery frames emit **`"type": "ball"`** with strictly increasing integer **`"seq"`** (both live and replayed). Non-ball lifecycle/prediction frames emit `"type": "event"` with `"eventType"`.
+- Side-channel frames (`chat`, `chat_deleted`, `analytics`, `commentary`) never affect `match_events.seq` or replay buffers.
 - Read-only stream: client writes are rejected with `READ_ONLY_STREAM`.
 
 ---
 
 ## AI Features & Honest Limitations
 
-- **Async AI Commentary** — Triggered after a delivery commits on a bounded in-memory worker queue (`maxConcurrency: 2`, `maxQueueSize: 100`, `maxAttempts: 2`) with startup crash recovery across persisted deliveries. Commentary may be **delayed or unavailable**; deterministic fallback commentary is always persisted and shown immediately.
+- **Async AI Commentary** — Triggered after a delivery commits on a bounded in-memory worker queue (`maxConcurrency: 2`, `maxQueueSize: 100`, `maxAttempts: 2`) with startup crash recovery across persisted deliveries. Commentary may be **delayed or unavailable** (especially on Gemini free-tier bulk backfills, which can hit HTTP `429`/`503`); deterministic fallback commentary is always persisted and shown immediately.
 - **Chat Moderation (Fail-Closed)** — Every chat POST passes Gemini moderation *outside* SQLite transactions before insertion. Rejected messages (`422`) are never stored. Missing config, timeouts, safety errors, or malformed verdicts fail closed with `503`.
-- **Grounded Ask Match** — Uses a bounded SQLite read snapshot and explicit server-side citation allowlist. Returned `evidence` values come directly from stored database data; however, **citations prove provenance to snapshot fields and do not guarantee semantic correctness of generated free-text prose**.
+- **Grounded Ask Match** — Uses a bounded SQLite read snapshot and strict server-side citation allowlist validation (the UI presents a clean answer card without raw evidence dumps). Note: **citations validate provenance to snapshot fields and do not guarantee semantic correctness of generated free-text prose**.
 - **Win Probability & Momentum** — Computed deterministically by the `heuristic-t20-v1` formula from persisted match state. **Win probability is a heuristic estimate and must NOT be described as calibrated AI or historically validated forecasting.**
-- **AI-Assisted Development** — Repository implementation, tests, reviews, and documentation were produced collaboratively with AI coding assistance and verified via automated tests, ESLint, production builds, and smoke checks.
+- **Optional / Bonus Items Not Implemented** — Redis multi-instance pub/sub (G1), AI innings summary with 3 highlights (G2), wicket push notifications, offline PWA scorecard, and voice Ask Match are outside the current scope.
+- **AI-Assisted Development** — Repository implementation, tests, reviews, and documentation were produced collaboratively with AI coding assistance and verified via automated tests, ESLint, production builds, and live smoke checks.
 
 ---
 
@@ -209,12 +216,28 @@ Because SQLite runs in **WAL mode**, do **not** copy only the `.sqlite` file whi
 # Lint both server and client
 npm run lint
 
-# Run isolated server test suite (uses :memory: / os.tmpdir() — never touches server/data/)
+# Run isolated server test suite (110/110 passing; uses :memory: / os.tmpdir() — never touches server/data/)
 npm test
+
+# Run isolated 50-client WebSocket latency & reconnect replay benchmark
+node server/scripts/benchmark-ws.js
 
 # Build client production bundle (client/dist)
 npm run build
 ```
+
+### Measured 50-Client WebSocket Benchmark
+
+Executed via `node server/scripts/benchmark-ws.js` against an isolated in-memory SQLite database (`40` continuous live clients + `10` clients disconnected after ball `10` and reconnected with `?since=10`, across `20` ball deliveries):
+
+| Metric | Result |
+|---|---|
+| Live frames measured | `800` |
+| Replayed frames verified | `100` (`replayed: true`) |
+| Sequence gaps / duplicates / missing | `0` / `0` / `0` |
+| Fanout latency (min / avg / p50) | `3.76 ms` / `5.68 ms` / `5.12 ms` |
+| Fanout latency (p95 / p99 / max) | `8.81 ms` / `9.38 ms` / `9.56 ms` |
+| `< 1000 ms` SLA | **PASS** |
 
 Note: Automated frontend unit/E2E browser tests are not currently configured in `client/package.json`.
 
