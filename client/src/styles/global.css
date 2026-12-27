@@ -3891,13 +3891,13 @@ body,
 .sweep-beam-left {
   left: -12vw;
   clip-path: polygon(16% 0%, 22% 0%, 96% 100%, 0% 100%);
-  animation: kb-floodlight-on 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: kb-floodlight-on 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .sweep-beam-right {
   right: -12vw;
   clip-path: polygon(78% 0%, 84% 0%, 100% 100%, 4% 100%);
-  animation: kb-floodlight-on 720ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
+  animation: kb-floodlight-on 1150ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
 }
 
 .sweep-dawn {
@@ -3909,7 +3909,7 @@ body,
     color-mix(in srgb, var(--color-milestone) 6%, transparent) 38%,
     transparent 70%
   );
-  animation: kb-dawn-rise 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: kb-dawn-rise 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes kb-floodlight-on {

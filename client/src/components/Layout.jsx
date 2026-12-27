@@ -335,58 +335,44 @@ export function Layout({ route, children }) {
         onClose={closeProfile}
       />
 
-      <footer className="site-footer">
-        <div className="container footer-inner">
-          <div className="footer-brand-col">
-            <div className="footer-brand">
-              <span className="brand-mark" aria-hidden="true">
-                K
-              </span>
-              <span className="brand-wordmark">Krikbuzz Live</span>
+      {isPublicLanding && (
+        <footer className="site-footer">
+          <div className="container footer-inner">
+            <div className="footer-brand-col">
+              <div className="footer-brand">
+                <span className="brand-mark" aria-hidden="true">
+                  K
+                </span>
+                <span className="brand-wordmark">Krikbuzz Live</span>
+              </div>
+              <p className="footer-note">
+                Fixtures labeled &ldquo;Simulated&rdquo; are local demo matches and do not
+                represent live international cricket. Win probability is a heuristic estimate
+                (heuristic-t20-v1), not calibrated AI.
+              </p>
             </div>
-            <p className="footer-note">
-              Fixtures labeled &ldquo;Simulated&rdquo; are local demo matches and do not
-              represent live international cricket. Win probability is a heuristic estimate
-              (heuristic-t20-v1), not calibrated AI.
+
+            <nav className="footer-nav" aria-label="Footer navigation">
+              {LANDING_NAV_ITEMS.map(({ id, label }) => (
+                <a
+                  key={id}
+                  href={`#${id}`}
+                  onClick={(e) => handleSectionClick(e, id)}
+                >
+                  {label}
+                </a>
+              ))}
+              <a href="/auth" onClick={(e) => handleNavClick(e, '/auth')}>
+                Sign in
+              </a>
+            </nav>
+
+            <p className="footer-stack">
+              React · Vite · Express · WebSockets · SQLite · Gemini API
             </p>
           </div>
-
-          <nav className="footer-nav" aria-label="Footer navigation">
-            {isPublicLanding ? (
-              <>
-                {LANDING_NAV_ITEMS.map(({ id, label }) => (
-                  <a
-                    key={id}
-                    href={`#${id}`}
-                    onClick={(e) => handleSectionClick(e, id)}
-                  >
-                    {label}
-                  </a>
-                ))}
-                <a href="/auth" onClick={(e) => handleNavClick(e, '/auth')}>
-                  Sign in
-                </a>
-              </>
-            ) : (
-              <>
-                <a href="/matches" onClick={(e) => handleNavClick(e, '/matches')}>
-                  Matches
-                </a>
-                <a href="/leaderboard" onClick={(e) => handleNavClick(e, '/leaderboard')}>
-                  Leaderboard
-                </a>
-                <a href="/auth" onClick={(e) => handleNavClick(e, '/auth')}>
-                  {user ? 'Account' : 'Sign in'}
-                </a>
-              </>
-            )}
-          </nav>
-
-          <p className="footer-stack">
-            React · Vite · Express · WebSockets · SQLite · Gemini API
-          </p>
-        </div>
-      </footer>
+        </footer>
+      )}
     </div>
   )
 }

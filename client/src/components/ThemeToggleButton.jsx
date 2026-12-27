@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
-const SWEEP_DURATION_MS = 780
+const SWEEP_DURATION_MS = 1250
 
 /**
  * Editorial Matchday animated theme toggle:
