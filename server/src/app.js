@@ -72,7 +72,8 @@ export function createApp({ db, config, options = {} }) {
       geminiClient,
       options: options.commentary,
     })
-    commentaryWorker.start()
+    // Avoid blasting Gemini free-tier quota with ~240 seeded historical deliveries on startup
+    commentaryWorker.start({ runRecovery: false })
   }
 
   // Attach async innings summary worker only when explicitly injected, opted in,
