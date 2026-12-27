@@ -33,6 +33,12 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required.'),
 })
 
+const wsTicketBodySchema = z
+  .object({
+    matchId: z.string().trim().min(1).max(100).optional(),
+  })
+  .strict()
+
 function sendValidationError(res, zodError) {
   const details = zodError.issues.map((issue) => ({
     field: issue.path.join('.') || 'body',
@@ -53,12 +59,21 @@ function sendValidationError(res, zodError) {
  * - POST /api/auth/login  -> { email, password }       -> 200 { token, user }
  *
  * Additional helpers:
- * - GET  /api/auth/me     -> 200 { user } (requires valid Bearer token)
- * - POST /api/auth/logout -> 200 { ok: true, message }
+ * - GET  /api/auth/me        -> 200 { user } (requires valid Bearer token)
+ * - POST /api/auth/logout    -> 200 { ok: true, message }
  *   Note: Logout is stateless. It instructs the client to discard its token
  *   and does NOT revoke an already-issued JWT before its expiration (`exp`).
+ * - POST /api/auth/ws-ticket -> 200 { ticket, expiresInSeconds, expiresAt }
+ *   Requires Bearer auth; returns an opaque single-use 30s WebSocket ticket.
  */
-export function createAuthRouter({ db, jwtSecret, jwtExpiresIn, requireAuth, options = {} }) {
+export function createAuthRouter({
+  db,
+  jwtSecret,
+  jwtExpiresIn,
+  requireAuth,
+  wsTicketService,
+  options = {},
+}) {
   const router = express.Router()
   const bcryptRounds = options.bcryptRounds ?? DEFAULT_BCRYPT_ROUNDS
 
@@ -72,6 +87,12 @@ export function createAuthRouter({ db, jwtSecret, jwtExpiresIn, requireAuth, opt
     windowMs: options.rateLimits?.login?.windowMs ?? 15 * 60 * 1000,
     maxRequests: options.rateLimits?.login?.maxRequests ?? 15,
     message: 'Too many login attempts. Please try again later.',
+  })
+
+  const wsTicketRateLimit = createRateLimiter({
+    windowMs: options.rateLimits?.wsTicket?.windowMs ?? 60 * 1000,
+    maxRequests: options.rateLimits?.wsTicket?.maxRequests ?? 30,
+    message: 'Too many WebSocket ticket requests. Please try again later.',
   })
 
   const findUserByEmail = db.prepare(
@@ -185,6 +206,37 @@ export function createAuthRouter({ db, jwtSecret, jwtExpiresIn, requireAuth, opt
       message: 'Signed out. Remove the token on the client; issued JWTs remain valid until expiry.',
     })
   })
+
+  // Issue a short-lived, single-use opaque WebSocket ticket (never puts JWT in WS URL)
+  if (wsTicketService) {
+    router.post('/ws-ticket', wsTicketRateLimit, requireAuth, (req, res) => {
+      const rawBody = req.body === undefined ? {} : req.body
+      const parsed = wsTicketBodySchema.safeParse(rawBody)
+      if (!parsed.success) {
+        sendValidationError(res, parsed.error)
+        return
+      }
+
+      if (parsed.data.matchId) {
+        const matchRow = db
+          .prepare('SELECT id FROM matches WHERE id = ?')
+          .get(parsed.data.matchId)
+        if (!matchRow) {
+          res.status(404).json({
+            error: 'Not Found',
+            message: `Match '${parsed.data.matchId}' was not found.`,
+          })
+          return
+        }
+      }
+
+      const issued = wsTicketService.issueTicket({
+        userId: req.user.id,
+        matchId: parsed.data.matchId ?? null,
+      })
+      res.status(200).json(issued)
+    })
+  }
 
   return router
 }

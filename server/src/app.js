@@ -8,6 +8,7 @@ import { createAuthRouter } from './routes/authRoutes.js'
 import { createMatchRouter } from './routes/matchRoutes.js'
 import { resolveJwtSecret } from './services/authService.js'
 import { createMatchEventBus } from './services/matchEventBus.js'
+import { createWsTicketService } from './services/wsTicketService.js'
 
 /**
  * Create and configure the Express application.
@@ -20,24 +21,28 @@ export function createApp({ db, config, options = {} }) {
   const { secret: jwtSecret } = resolveJwtSecret(config)
   const { requireAuth, requireRole } = createAuthMiddleware({ db, jwtSecret })
   const matchEventBus = options.matchEventBus ?? createMatchEventBus()
+  const wsTicketService = options.wsTicketService ?? createWsTicketService()
 
   app.locals.auth = { requireAuth, requireRole }
   app.locals.matchEventBus = matchEventBus
+  app.locals.wsTicketService = wsTicketService
 
   app.disable('x-powered-by')
   app.use(helmet())
 
-  if (config.isProduction) {
-    // Single Render Web Service serves frontend, API, and WebSockets same-origin.
-    app.use(cors({ origin: false }))
-  } else {
-    app.use(
-      cors({
-        origin: config.clientOrigin,
-        credentials: true,
-      }),
-    )
-  }
+  const allowedOrigins = new Set(config.clientOrigins ?? [config.clientOrigin])
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin) {
+          callback(null, false)
+          return
+        }
+        callback(null, allowedOrigins.has(origin))
+      },
+      credentials: true,
+    }),
+  )
 
   app.use(express.json({ limit: '100kb' }))
 
@@ -67,7 +72,7 @@ export function createApp({ db, config, options = {} }) {
     }
   })
 
-  // Authentication routes (/api/auth/signup, /login, /me, /logout)
+  // Authentication routes (/api/auth/signup, /login, /me, /logout, /ws-ticket)
   app.use(
     '/api/auth',
     createAuthRouter({
@@ -75,6 +80,7 @@ export function createApp({ db, config, options = {} }) {
       jwtSecret,
       jwtExpiresIn: config.jwtExpiresIn,
       requireAuth,
+      wsTicketService,
       options: options.auth,
     }),
   )

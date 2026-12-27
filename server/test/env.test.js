@@ -39,17 +39,59 @@ describe('parseEnv configuration validation', () => {
     )
   })
 
-  it('accepts valid production configuration with absolute DATABASE_PATH and strong secret', () => {
+  it('accepts valid production configuration with absolute DATABASE_PATH, HTTPS CLIENT_ORIGIN, and strong secret', () => {
     const absPath = path.resolve('/var/data/krikbuzz.sqlite')
     const config = parseEnv({
       NODE_ENV: 'production',
       PORT: '8080',
       DATABASE_PATH: absPath,
+      CLIENT_ORIGIN: 'https://krikbuzz.example.com/',
       JWT_SECRET: 'a-very-long-production-secret-key-at-least-32-chars',
     })
     assert.equal(config.isProduction, true)
     assert.equal(config.port, 8080)
     assert.equal(config.databasePath, absPath)
+    assert.equal(config.clientOrigin, 'https://krikbuzz.example.com')
+    assert.deepEqual(config.clientOrigins, ['https://krikbuzz.example.com'])
+  })
+
+  it('rejects missing, localhost, HTTP, malformed, or path-bearing CLIENT_ORIGIN in production', () => {
+    const baseProd = {
+      NODE_ENV: 'production',
+      DATABASE_PATH: path.resolve('/var/data/krikbuzz.sqlite'),
+      JWT_SECRET: 'a-very-long-production-secret-key-at-least-32-chars',
+    }
+    assert.throws(() => parseEnv(baseProd), /CLIENT_ORIGIN/)
+
+    for (const badOrigin of [
+      'http://localhost:5173',
+      'https://localhost:5173',
+      'https://127.0.0.1:5173',
+      'http://krikbuzz.example.com',
+      'not-a-url',
+      'https://krikbuzz.example.com/app',
+      'https://krikbuzz.example.com//',
+      'https://krikbuzz.example.com?foo=bar',
+      'https://user:pass@krikbuzz.example.com',
+      'https://a.example.com, , https://b.example.com',
+    ]) {
+      assert.throws(
+        () => parseEnv({ ...baseProd, CLIENT_ORIGIN: badOrigin }),
+        /CLIENT_ORIGIN/,
+        `Expected rejection for ${badOrigin}`,
+      )
+    }
+  })
+
+  it('supports multiple comma-separated CLIENT_ORIGIN values with normalization and deduplication', () => {
+    const config = parseEnv({
+      NODE_ENV: 'production',
+      DATABASE_PATH: path.resolve('/var/data/krikbuzz.sqlite'),
+      JWT_SECRET: 'a-very-long-production-secret-key-at-least-32-chars',
+      CLIENT_ORIGIN: ' https://app.example.com/ , https://admin.example.com , https://app.example.com ',
+    })
+    assert.deepEqual(config.clientOrigins, ['https://app.example.com', 'https://admin.example.com'])
+    assert.equal(config.clientOrigin, 'https://app.example.com')
   })
 
   it('rejects partial ADMIN_EMAIL / ADMIN_PASSWORD configuration', () => {

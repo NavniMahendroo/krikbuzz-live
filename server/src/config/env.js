@@ -20,6 +20,79 @@ const emptyToUndefined = (val) => {
 }
 
 const JWT_EXPIRES_IN_PATTERN = /^[1-9]\d*[smhd]$/
+const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0'])
+
+function isLoopbackHostname(hostname) {
+  const lower = hostname.toLowerCase()
+  return LOCALHOST_HOSTNAMES.has(lower) || lower.endsWith('.localhost')
+}
+
+/**
+ * Parse and validate a comma-separated list of HTTP/HTTPS origins (no path, query, hash, or userinfo).
+ * Accepts a single trailing slash on the root origin (e.g. `https://example.com/`) and normalizes
+ * to `parsed.origin` (`https://example.com`).
+ */
+export function parseClientOrigins(rawValue, { isProduction = false } = {}) {
+  const rawEntries = String(rawValue).split(',')
+  const origins = []
+  const seen = new Set()
+
+  for (const entry of rawEntries) {
+    const trimmed = entry.trim()
+    if (!trimmed) {
+      throw new Error('CLIENT_ORIGIN contains an empty entry.')
+    }
+
+    let parsed
+    try {
+      parsed = new URL(trimmed)
+    } catch {
+      throw new Error(`CLIENT_ORIGIN entry '${trimmed}' is not a valid URL origin.`)
+    }
+
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`CLIENT_ORIGIN entry '${trimmed}' must use http:// or https://.`)
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error(`CLIENT_ORIGIN entry '${trimmed}' must not include credentials.`)
+    }
+    if (parsed.search || parsed.hash) {
+      throw new Error(`CLIENT_ORIGIN entry '${trimmed}' must not include a query string or fragment.`)
+    }
+    if (parsed.pathname !== '/') {
+      throw new Error(
+        `CLIENT_ORIGIN entry '${trimmed}' must be an origin without a path (trailing slash only).`,
+      )
+    }
+    // Reject double trailing slash like https://example.com//
+    const withoutSingleSlash = trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed
+    if (withoutSingleSlash.endsWith('/')) {
+      throw new Error(`CLIENT_ORIGIN entry '${trimmed}' must not have multiple trailing slashes.`)
+    }
+
+    if (isProduction) {
+      if (parsed.protocol !== 'https:') {
+        throw new Error(`CLIENT_ORIGIN entry '${trimmed}' must use https:// in production.`)
+      }
+      if (isLoopbackHostname(parsed.hostname)) {
+        throw new Error(
+          `CLIENT_ORIGIN entry '${trimmed}' must not point to localhost/loopback in production.`,
+        )
+      }
+    }
+
+    if (!seen.has(parsed.origin)) {
+      seen.add(parsed.origin)
+      origins.push(parsed.origin)
+    }
+  }
+
+  if (origins.length === 0) {
+    throw new Error('CLIENT_ORIGIN must contain at least one valid origin.')
+  }
+
+  return Object.freeze(origins)
+}
 
 const envSchema = z
   .object({
@@ -29,10 +102,7 @@ const envSchema = z
       emptyToUndefined,
       z.string().min(1).default('./server/data/krikbuzz.sqlite'),
     ),
-    CLIENT_ORIGIN: z.preprocess(
-      emptyToUndefined,
-      z.string().min(1).default('http://localhost:5173'),
-    ),
+    CLIENT_ORIGIN: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
     JWT_SECRET: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
     JWT_EXPIRES_IN: z
       .string()
@@ -77,12 +147,34 @@ const envSchema = z
             'DATABASE_PATH must be an absolute path in production (e.g. /var/data/krikbuzz.sqlite on a Render Persistent Disk).',
         })
       }
+      if (!data.CLIENT_ORIGIN) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CLIENT_ORIGIN'],
+          message:
+            'CLIENT_ORIGIN is required in production (e.g. https://<service>.onrender.com).',
+        })
+      }
     } else if (data.JWT_SECRET && data.JWT_SECRET.length < 16) {
       ctx.addIssue({
         code: 'custom',
         path: ['JWT_SECRET'],
         message: 'JWT_SECRET must be at least 16 characters long when provided.',
       })
+    }
+
+    if (data.CLIENT_ORIGIN) {
+      try {
+        parseClientOrigins(data.CLIENT_ORIGIN, {
+          isProduction: data.NODE_ENV === 'production',
+        })
+      } catch (err) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CLIENT_ORIGIN'],
+          message: err.message,
+        })
+      }
     }
 
     const hasAdminEmail = Boolean(data.ADMIN_EMAIL)
@@ -116,13 +208,17 @@ export function parseEnv(rawEnv = process.env) {
   const resolvedDatabasePath = path.isAbsolute(env.DATABASE_PATH)
     ? env.DATABASE_PATH
     : path.resolve(REPO_ROOT, env.DATABASE_PATH)
+  const clientOrigins = env.CLIENT_ORIGIN
+    ? parseClientOrigins(env.CLIENT_ORIGIN, { isProduction: env.NODE_ENV === 'production' })
+    : Object.freeze(['http://localhost:5173'])
 
   return Object.freeze({
     nodeEnv: env.NODE_ENV,
     isProduction: env.NODE_ENV === 'production',
     port: env.PORT,
     databasePath: resolvedDatabasePath,
-    clientOrigin: env.CLIENT_ORIGIN,
+    clientOrigin: clientOrigins[0],
+    clientOrigins,
     jwtSecret: env.JWT_SECRET ?? null,
     jwtExpiresIn: env.JWT_EXPIRES_IN,
     adminBootstrap: env.ADMIN_EMAIL

@@ -4,12 +4,14 @@ import { loadConfig } from './config/env.js'
 import { openDatabase } from './db/connection.js'
 import { runMigrations } from './db/migrate.js'
 import { provisionAdmin } from './services/adminProvisioner.js'
+import { createMatchWebSocketServer } from './ws/wsServer.js'
 
 const HOST = '0.0.0.0'
 const SHUTDOWN_TIMEOUT_MS = 10_000
 
 let db = null
 let server = null
+let wsServer = null
 let dbClosed = false
 let shuttingDown = false
 let finalized = false
@@ -47,20 +49,16 @@ function handleStartupFailure(event, err) {
       message: err instanceof Error ? err.message : String(err),
     }),
   )
+  wsServer?.forceClose?.()
   closeDbSafely()
   process.exit(1)
 }
 
-function shutdown(signal) {
+async function shutdown(signal) {
   if (shuttingDown || finalized) return
   shuttingDown = true
 
   console.log(JSON.stringify({ event: 'server_stopping', signal }))
-
-  if (!server || !server.listening) {
-    finalizeShutdown(0, null)
-    return
-  }
 
   const forceTimer = setTimeout(() => {
     if (finalized) return
@@ -71,11 +69,32 @@ function shutdown(signal) {
         timeoutMs: SHUTDOWN_TIMEOUT_MS,
       }),
     )
-    server.closeAllConnections?.()
+    wsServer?.forceClose?.()
+    server?.closeAllConnections?.()
     finalizeShutdown(1, null)
   }, SHUTDOWN_TIMEOUT_MS)
   forceTimer.unref()
 
+  // 1-6: Stop accepting WS upgrades, unsubscribe bus, stop heartbeat, close WS clients (1001), close WSS
+  if (wsServer) {
+    try {
+      await wsServer.close()
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: 'ws_close_error',
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      )
+    }
+  }
+
+  if (!server || !server.listening) {
+    finalizeShutdown(0, forceTimer)
+    return
+  }
+
+  // 7-8: Close HTTP server, then close SQLite only after active connections have been handled
   server.close((err) => {
     if (err) {
       console.error(
@@ -103,6 +122,13 @@ async function start() {
     const app = createApp({ db, config })
 
     server = http.createServer(app)
+    wsServer = createMatchWebSocketServer({
+      db,
+      matchEventBus: app.locals.matchEventBus,
+      wsTicketService: app.locals.wsTicketService,
+      config,
+    })
+    wsServer.attach(server)
 
     server.on('error', (err) => {
       if (shuttingDown) {
