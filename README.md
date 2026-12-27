@@ -189,7 +189,7 @@ A Blueprint file ([render.yaml](./render.yaml)) is provided for **one Render Web
 
 1. **Plan:** Persistent disks require a paid Render Web Service plan (e.g., `starter`).
 2. **Runtime:** Node `26.15.1` (`NODE_VERSION=26.15.1`, compatible with `>=26.0.0 <27.0.0`).
-3. **Build command:** `npm --prefix server ci && npm --prefix client ci && npm run build`
+3. **Build command:** `npm --prefix server ci && npm --prefix client ci --include=dev && npm run build`
 4. **Start command:** `npm start`
 5. **Health check path:** `/api/health`
 6. **Persistent Disk:** Mount `krikbuzz-data` at `/var/data` (`DATABASE_PATH=/var/data/krikbuzz.sqlite`).
