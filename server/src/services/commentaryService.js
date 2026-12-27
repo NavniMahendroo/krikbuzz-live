@@ -318,6 +318,8 @@ export function createCommentaryWorker({
 
     try {
       if (stopped || !isDbOpen()) return
+      // Keep the always-live looping demo match from exhausting Gemini free-tier quota
+      if (job.matchId === 'demo') return
 
       const claim = claimAttempt(job)
       if (!claim.claimed) {
