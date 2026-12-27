@@ -273,7 +273,7 @@ describe('WebSocket authentication, Origin validation & input checks', () => {
     assert.equal(errMsg.code, 'READ_ONLY_STREAM')
 
     recordDelivery(harness.db, LIVE_MATCH_ID, { mode: 'manual', runsBatter: 4 }, { matchEventBus: harness.matchEventBus })
-    const liveMsg = await conn.waitForMessage((m) => m.type === 'event' && m.seq === 1)
+    const liveMsg = await conn.waitForMessage((m) => m.type === 'ball' && m.seq === 1)
     assert.equal(liveMsg.eventType, 'ball')
     assert.equal(liveMsg.replayed, false)
     assert.equal(liveMsg.payload.delivery.runsBatter, 4)
@@ -460,7 +460,7 @@ describe('WebSocket replay, deterministic race safety, fanout, backpressure & sh
       assert.equal(startMsg.since, 0)
       assert.equal(startMsg.highWaterMark, 238)
 
-      const events = conn.messages.filter((m) => m.type === 'event')
+      const events = conn.messages.filter((m) => m.type === 'ball' || m.type === 'event')
       assert.equal(events.length, 238)
       assert.equal(events[0].eventType, 'match_started')
       assert.equal(events[124].eventType, 'innings_change')
@@ -487,7 +487,7 @@ describe('WebSocket replay, deterministic race safety, fanout, backpressure & sh
       for (let i = 0; i < 3; i++) {
         recordDelivery(harness.db, LIVE_MATCH_ID, { mode: 'manual', isWicket: true, wicketKind: 'bowled' }, { matchEventBus: harness.matchEventBus })
       }
-      await c1.waitForMessage((m) => m.type === 'event' && m.seq === 3)
+      await c1.waitForMessage((m) => m.type === 'ball' && m.seq === 3)
       await c1.close()
 
       // 3 deliveries while disconnected
@@ -503,10 +503,12 @@ describe('WebSocket replay, deterministic race safety, fanout, backpressure & sh
       for (let i = 0; i < 4; i++) {
         recordDelivery(harness.db, LIVE_MATCH_ID, { mode: 'manual', isWicket: true, wicketKind: 'bowled' }, { matchEventBus: harness.matchEventBus })
       }
-      await c2.waitForMessage((m) => m.type === 'event' && m.seq === 11)
+      await c2.waitForMessage((m) => (m.type === 'ball' || m.type === 'event') && m.seq === 11)
 
-      const events = c2.messages.filter((m) => m.type === 'event')
+      const events = c2.messages.filter((m) => m.type === 'ball' || m.type === 'event')
       assert.deepEqual(events.map((e) => e.seq), [4, 5, 6, 7, 8, 9, 10, 11])
+      assert.deepEqual(events.slice(0, 7).map((e) => e.type), ['ball', 'ball', 'ball', 'ball', 'ball', 'ball', 'ball'])
+      assert.equal(events[7].type, 'event')
       assert.deepEqual(events.slice(0, 3).map((e) => e.replayed), [true, true, true])
       assert.deepEqual(events.slice(3).map((e) => e.replayed), [false, false, false, false, false])
       assert.equal(events[7].eventType, 'innings_change')
@@ -575,10 +577,11 @@ describe('WebSocket replay, deterministic race safety, fanout, backpressure & sh
 
       // Deliver live seq=9 after entering LIVE
       recordDelivery(harness.db, LIVE_MATCH_ID, { mode: 'manual', runsBatter: 1 }, { matchEventBus: harness.matchEventBus })
-      await conn.waitForMessage((m) => m.type === 'event' && m.seq === 9)
+      await conn.waitForMessage((m) => m.type === 'ball' && m.seq === 9)
 
-      const events = conn.messages.filter((m) => m.type === 'event')
+      const events = conn.messages.filter((m) => m.type === 'ball' || m.type === 'event')
       assert.deepEqual(events.map((e) => e.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9])
+      assert.ok(events.every((e) => e.type === 'ball'))
       await conn.close()
     } finally {
       await harness.close()
@@ -633,12 +636,12 @@ describe('WebSocket replay, deterministic race safety, fanout, backpressure & sh
       // Healthy peers still receive seq 1 & seq 2 cleanly; otherRoom receives 0
       recordDelivery(harness.db, LIVE_MATCH_ID, { mode: 'manual', runsBatter: 6 }, { matchEventBus: harness.matchEventBus })
       await Promise.all([
-        healthy1.waitForMessage((m) => m.type === 'event' && m.seq === 2),
-        healthy2.waitForMessage((m) => m.type === 'event' && m.seq === 2),
+        healthy1.waitForMessage((m) => m.type === 'ball' && m.seq === 2),
+        healthy2.waitForMessage((m) => m.type === 'ball' && m.seq === 2),
       ])
-      assert.deepEqual(healthy1.messages.filter((m) => m.type === 'event').map((e) => e.seq), [1, 2])
-      assert.deepEqual(healthy2.messages.filter((m) => m.type === 'event').map((e) => e.seq), [1, 2])
-      assert.equal(otherRoom.messages.filter((m) => m.type === 'event').length, 0)
+      assert.deepEqual(healthy1.messages.filter((m) => m.type === 'ball').map((e) => e.seq), [1, 2])
+      assert.deepEqual(healthy2.messages.filter((m) => m.type === 'ball').map((e) => e.seq), [1, 2])
+      assert.equal(otherRoom.messages.filter((m) => m.type === 'ball' || m.type === 'event').length, 0)
 
       await Promise.all([healthy1.close(), healthy2.close(), otherRoom.close()])
       // Wait for server-side TCP close callbacks to finish (client close can fire first)

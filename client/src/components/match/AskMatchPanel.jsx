@@ -60,7 +60,7 @@ function getBasisMeta(supported, basedOn) {
     return {
       label: 'Supported · Facts',
       className: 'pill pill-completed',
-      note: 'Grounded in cited stored match facts. Verify the authoritative evidence below.',
+      note: 'Grounded in stored match facts.',
     }
   }
   if (basedOn === 'estimate') {
@@ -74,30 +74,14 @@ function getBasisMeta(supported, basedOn) {
     return {
       label: 'Supported · Facts & Estimate',
       className: 'pill pill-role',
-      note: 'Combines cited stored match facts with heuristic model estimates.',
+      note: 'Combines stored match facts with heuristic model estimates.',
     }
   }
   return {
     label: 'Supported',
     className: 'pill pill-simulated',
-    note: 'Review the returned citations and server-provided evidence below.',
+    note: 'Answer derived from available match data.',
   }
-}
-
-function renderEvidenceValue(value) {
-  if (value === null || value === undefined) {
-    return <span className="ask-evidence-primitive">null</span>
-  }
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return <span className="ask-evidence-primitive">{String(value)}</span>
-  }
-  let formatted
-  try {
-    formatted = JSON.stringify(value, null, 2)
-  } catch {
-    formatted = String(value)
-  }
-  return <pre className="ask-evidence-json">{formatted}</pre>
 }
 
 function formatErrorForStatus(err) {
@@ -265,9 +249,6 @@ export function AskMatchPanel({ match, token }) {
 
   const basisMeta = result ? getBasisMeta(Boolean(result.supported), result.basedOn) : null
   const groundedTime = result ? formatGroundedTimestamp(result.groundedAt) : null
-  const citations = Array.isArray(result?.citations) ? result.citations : []
-  const evidenceMap =
-    result?.evidence && typeof result.evidence === 'object' ? result.evidence : {}
   const showSimulated = Boolean(result?.isSimulated ?? match.isSimulated)
 
   return (
@@ -285,8 +266,7 @@ export function AskMatchPanel({ match, token }) {
 
       <p className="analytics-note">
         Answers are grounded in stored match data, and heuristic model estimates are labeled
-        separately. AI prose is not guaranteed error-free—check the cited server evidence
-        below.
+        separately.
       </p>
 
       <div className="ask-suggestions" role="group" aria-label="Suggested match questions">
@@ -413,35 +393,6 @@ export function AskMatchPanel({ match, token }) {
           </p>
 
           {basisMeta?.note ? <p className="analytics-note">{basisMeta.note}</p> : null}
-
-          {citations.length > 0 ? (
-            <details className="analytics-details" open>
-              <summary className="analytics-details-summary">
-                Citations &amp; server evidence ({citations.length})
-              </summary>
-              <ul className="ask-citations-list">
-                {citations.map((key) => {
-                  const hasEvidence = Object.prototype.hasOwnProperty.call(evidenceMap, key)
-                  return (
-                    <li key={key} className="ask-citation-item">
-                      <code className="ask-citation-key">{key}</code>
-                      <div className="ask-citation-evidence">
-                        {hasEvidence ? (
-                          renderEvidenceValue(evidenceMap[key])
-                        ) : (
-                          <span className="field-hint">
-                            No evidence payload returned for this key.
-                          </span>
-                        )}
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-            </details>
-          ) : (
-            <p className="field-hint">No citations returned for this response.</p>
-          )}
         </article>
       ) : null}
     </section>

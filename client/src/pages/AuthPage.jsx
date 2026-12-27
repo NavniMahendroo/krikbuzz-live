@@ -82,7 +82,7 @@ export function AuthPage() {
         })
       }
       if (authenticatedUser) {
-        navigate('/', { replace: true })
+        navigate('/matches', { replace: true })
       }
     } catch (err) {
       setFormError(err?.message || 'Authentication failed. Please try again.')
@@ -124,7 +124,7 @@ export function AuthPage() {
           </p>
           <div className="form-stack">
             <a
-              href="/"
+              href="/matches"
               className="btn btn-primary btn-block"
               onClick={(e) => {
                 if (
@@ -138,12 +138,19 @@ export function AuthPage() {
                   return
                 }
                 e.preventDefault()
-                navigate('/')
+                navigate('/matches')
               }}
             >
               Go to matches
             </a>
-            <button type="button" className="btn btn-block" onClick={logout}>
+            <button
+              type="button"
+              className="btn btn-block"
+              onClick={async () => {
+                await logout()
+                navigate('/', { replace: true })
+              }}
+            >
               Sign out
             </button>
           </div>

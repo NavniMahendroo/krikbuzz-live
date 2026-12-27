@@ -94,26 +94,29 @@ describe('better-sqlite3 Node 26 smoke test & schema integrity', () => {
     }
   })
 
-  it('seeds exactly 3 labeled simulated T20 matches (live, upcoming, completed) idempotently', () => {
+  it('seeds 4 labeled simulated T20 matches (always-live demo, live, upcoming, completed) idempotently', () => {
     const dbPath = makeTempDbPath()
     const db = openDatabase(dbPath)
     try {
       runMigrations(db)
       const firstSeed = seedDatabase(db)
       assert.equal(firstSeed.insertedMatches, 3)
-      assert.equal(firstSeed.totalMatches, 3)
-      assert.equal(firstSeed.totalInnings, 6)
-      assert.equal(firstSeed.totalPlayers, 66)
+      assert.equal(firstSeed.demoMatch.created, true)
+      assert.equal(firstSeed.totalMatches, 4)
+      assert.equal(firstSeed.totalInnings, 8)
+      assert.equal(firstSeed.totalPlayers, 88)
 
       const secondSeed = seedDatabase(db)
       assert.equal(secondSeed.insertedMatches, 0)
-      assert.equal(secondSeed.totalMatches, 3)
-      assert.equal(secondSeed.totalInnings, 6)
-      assert.equal(secondSeed.totalPlayers, 66)
+      assert.equal(secondSeed.demoMatch.created, false)
+      assert.equal(secondSeed.totalMatches, 4)
+      assert.equal(secondSeed.totalInnings, 8)
+      assert.equal(secondSeed.totalPlayers, 88)
 
       const rows = db.prepare('SELECT id, format, status, is_simulated FROM matches').all()
       const statuses = rows.map((r) => r.status).sort()
-      assert.deepEqual(statuses, ['completed', 'live', 'upcoming'])
+      assert.deepEqual(statuses, ['completed', 'live', 'live', 'upcoming'])
+      assert.ok(rows.some((r) => r.id === 'demo'))
       assert.ok(rows.every((r) => r.format === 'T20' && r.is_simulated === 1))
     } finally {
       db.close()

@@ -243,8 +243,11 @@ export function createMatchWebSocketServer({
 
   function sendEvent(client, event, replayed) {
     if (!checkBackpressure(client)) return false
+    // Required competition contract: ball delivery frames MUST have `type: "ball"` and integer `seq`.
+    // Non-ball lifecycle/prediction events preserve `type: "event"` and `eventType`.
+    const isBall = event.eventType === 'ball'
     return sendRaw(client, {
-      type: 'event',
+      type: isBall ? 'ball' : 'event',
       matchId: event.matchId,
       seq: event.seq,
       eventType: event.eventType,

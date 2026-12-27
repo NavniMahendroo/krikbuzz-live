@@ -4,6 +4,7 @@ import { loadConfig } from './config/env.js'
 import { openDatabase } from './db/connection.js'
 import { runMigrations } from './db/migrate.js'
 import { provisionAdmin } from './services/adminProvisioner.js'
+import { createDemoSimulator } from './services/demoSimulator.js'
 import { createMatchWebSocketServer } from './ws/wsServer.js'
 
 const HOST = '0.0.0.0'
@@ -13,6 +14,7 @@ let db = null
 let server = null
 let wsServer = null
 let commentaryWorker = null
+let demoSimulator = null
 let dbClosed = false
 let shuttingDown = false
 let finalized = false
@@ -50,6 +52,7 @@ function handleStartupFailure(event, err) {
       message: err instanceof Error ? err.message : String(err),
     }),
   )
+  demoSimulator?.stop?.()
   commentaryWorker?.stop?.()
   wsServer?.forceClose?.()
   closeDbSafely()
@@ -77,7 +80,8 @@ async function shutdown(signal) {
   }, SHUTDOWN_TIMEOUT_MS)
   forceTimer.unref()
 
-  // Stop background commentary worker before closing WS/HTTP/SQLite
+  // Stop background demo simulator & commentary worker before closing WS/HTTP/SQLite
+  demoSimulator?.stop?.()
   commentaryWorker?.stop?.()
 
   // 1-6: Stop accepting WS upgrades, unsubscribe bus, stop heartbeat, close WS clients (1001), close WSS
@@ -160,8 +164,19 @@ async function start() {
           databasePath: config.databasePath,
           migrationVersion: migrationResult.currentVersion,
           geminiConfigured: Boolean(config.geminiApiKey),
+          demoSimulatorEnabled: config.demoSimulatorEnabled,
         }),
       )
+
+      // Never run the looping demo simulator in NODE_ENV=test
+      if (config.nodeEnv !== 'test' && config.demoSimulatorEnabled) {
+        demoSimulator = createDemoSimulator({
+          db,
+          matchEventBus: app.locals.matchEventBus,
+          intervalMs: config.demoSimulatorIntervalMs,
+        })
+        demoSimulator.start()
+      }
     })
   } catch (err) {
     handleStartupFailure('startup_failed', err)

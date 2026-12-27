@@ -354,8 +354,8 @@ describe('Async AI ball-by-ball commentary worker & recovery', () => {
     const b2 = await s2.json()
 
     await Promise.all([
-      conn.waitForMessage((m) => m.type === 'event' && m.seq === 1),
-      conn.waitForMessage((m) => m.type === 'event' && m.seq === 2),
+      conn.waitForMessage((m) => m.type === 'ball' && m.seq === 1),
+      conn.waitForMessage((m) => m.type === 'ball' && m.seq === 2),
       waitFor(() => resolvers.has(1) && resolvers.has(2)),
     ])
 

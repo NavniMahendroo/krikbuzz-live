@@ -589,7 +589,7 @@ describe('Realtime chat API, moderation, rate limits, soft-delete & WS isolation
 
     // Record live ball delivery WHILE moderation is still pending -> must NOT block!
     recordDelivery(harness.db, LIVE_MATCH_ID, { mode: 'manual', runsBatter: 4 }, { matchEventBus: harness.matchEventBus })
-    const ballEvent = await c1.waitForMessage((m) => m.type === 'event' && m.seq === 1)
+    const ballEvent = await c1.waitForMessage((m) => m.type === 'ball' && m.seq === 1)
     assert.equal(ballEvent.eventType, 'ball')
 
     // Enable backpressure on c1 only (> softBufferedAmount) and release moderation
@@ -606,7 +606,7 @@ describe('Realtime chat API, moderation, rate limits, soft-delete & WS isolation
     // Backed-up c1 skipped live chat WITHOUT disconnecting and still receives live ball seq=2!
     assert.equal(c1.messages.filter((m) => m.type === 'chat').length, 0)
     recordDelivery(harness.db, LIVE_MATCH_ID, { mode: 'manual', runsBatter: 6 }, { matchEventBus: harness.matchEventBus })
-    await c1.waitForMessage((m) => m.type === 'event' && m.seq === 2)
+    await c1.waitForMessage((m) => m.type === 'ball' && m.seq === 2)
 
     // Chat did NOT touch matches.last_event_seq or match_events count!
     assert.equal(harness.db.prepare('SELECT last_event_seq FROM matches WHERE id = ?').get(LIVE_MATCH_ID).last_event_seq, 2)

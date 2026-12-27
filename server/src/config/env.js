@@ -156,6 +156,22 @@ const envSchema = z
         .max(5, 'TRUST_PROXY_HOPS must be between 0 and 5.')
         .default(0),
     ),
+    DEMO_SIMULATOR_ENABLED: z.preprocess(
+      emptyToUndefined,
+      z
+        .enum(['true', 'false'])
+        .optional()
+        .transform((val) => (val === undefined ? undefined : val === 'true')),
+    ),
+    DEMO_SIMULATOR_INTERVAL_MS: z.preprocess(
+      emptyToUndefined,
+      z.coerce
+        .number()
+        .int('DEMO_SIMULATOR_INTERVAL_MS must be an integer.')
+        .min(500, 'DEMO_SIMULATOR_INTERVAL_MS must be at least 500 ms.')
+        .max(3000, 'DEMO_SIMULATOR_INTERVAL_MS must be at most 3000 ms.')
+        .default(2500),
+    ),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {
@@ -270,6 +286,9 @@ export function parseEnv(rawEnv = process.env) {
     chatModerationTimeoutMs: env.CHAT_MODERATION_TIMEOUT_MS,
     aiRequestTimeoutMs: env.AI_REQUEST_TIMEOUT_MS,
     trustProxyHops: env.TRUST_PROXY_HOPS,
+    demoSimulatorEnabled:
+      env.NODE_ENV === 'test' ? false : (env.DEMO_SIMULATOR_ENABLED ?? true),
+    demoSimulatorIntervalMs: env.DEMO_SIMULATOR_INTERVAL_MS,
     repoRoot: REPO_ROOT,
   })
 }

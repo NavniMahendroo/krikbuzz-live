@@ -89,15 +89,16 @@ describe('Match APIs, simulation, transactions, pagination & seed fixture', () =
     if (db) db.close()
   })
 
-  it('GET /api/matches lists 3 simulated T20 matches with computed completed fixture', async () => {
+  it('GET /api/matches lists 4 simulated T20 matches (incl. always-live demo) with computed completed fixture', async () => {
     const res = await fetch(`${baseUrl}/api/matches`)
     assert.equal(res.status, 200)
     const body = await res.json()
-    assert.equal(body.matches.length, 3)
+    assert.equal(body.matches.length, 4)
     assert.deepEqual(
       body.matches.map((m) => m.status),
-      ['live', 'upcoming', 'completed'],
+      ['live', 'live', 'upcoming', 'completed'],
     )
+    assert.ok(body.matches.some((m) => m.id === 'demo'))
     assert.ok(body.matches.every((m) => m.isSimulated === true))
 
     const completed = body.matches.find((m) => m.id === COMPLETED_FIXTURE_MATCH_ID)

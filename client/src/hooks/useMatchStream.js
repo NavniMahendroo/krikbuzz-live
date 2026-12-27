@@ -253,7 +253,7 @@ export function useMatchStream({
           return
         }
 
-        if (frame.type === 'event') {
+        if (frame.type === 'ball' || frame.type === 'event') {
           const seq = frame.seq
           if (!Number.isSafeInteger(seq) || seq < 0) return
           if (seq <= cursorRef.current) return // duplicate suppression
@@ -267,7 +267,11 @@ export function useMatchStream({
           cursorRef.current = seq
           setLastSeq(seq)
           if (typeof onEventRef.current === 'function') {
-            onEventRef.current(frame)
+            const normalizedFrame =
+              frame.type === 'ball' && !frame.eventType
+                ? { ...frame, eventType: 'ball' }
+                : frame
+            onEventRef.current(normalizedFrame)
           }
           return
         }

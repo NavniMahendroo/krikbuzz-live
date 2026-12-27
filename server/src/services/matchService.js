@@ -871,3 +871,110 @@ export function recordDelivery(db, matchId, input = {}, { matchEventBus, rng, be
     events: result.events,
   }
 }
+
+/**
+ * Restart a completed simulated demo match for a fresh looping cycle while preserving
+ * ALL historical `match_events` rows and strictly monotonic `matches.last_event_seq`.
+ *
+ * Schema note: `deliveries` has UNIQUE(match_id, innings_number, over_number, delivery_index),
+ * so the completed cycle's delivery rows for `demo` are cleared inside the transaction
+ * (cascading only that cycle's `ai_commentary`). `match_events` is never deleted, and
+ * settled `predictions` remain preserved for leaderboard continuity.
+ */
+export function restartDemoMatchCycle(
+  db,
+  matchId,
+  { tossWinnerSide = 'A', tossDecision = 'bat', matchEventBus } = {},
+) {
+  const tx = db.transaction(() => {
+    const match = db.prepare('SELECT * FROM matches WHERE id = ?').get(matchId)
+    if (!match) {
+      throw createHttpError(404, 'Not Found', `Match '${matchId}' was not found.`)
+    }
+    if (match.is_simulated !== 1) {
+      throw createHttpError(409, 'Conflict', 'Only simulated demo matches can be restarted.')
+    }
+
+    const timestamp = nowIso()
+    voidRemainingInningsPredictionsInTx(db, { matchId, inningsNumber: 1, timestamp })
+    voidRemainingInningsPredictionsInTx(db, { matchId, inningsNumber: 2, timestamp })
+
+    // Clear previous cycle deliveries only (match_events history stays intact & monotonic)
+    db.prepare('DELETE FROM deliveries WHERE match_id = ?').run(matchId)
+
+    const firstBattingSide =
+      tossDecision === 'bat' ? tossWinnerSide : tossWinnerSide === 'A' ? 'B' : 'A'
+    const firstBowlingSide = firstBattingSide === 'A' ? 'B' : 'A'
+    const nextSeq = match.last_event_seq + 1
+
+    db.prepare(
+      `UPDATE matches
+       SET status = 'live',
+           toss_winner_side = ?,
+           toss_decision = ?,
+           current_innings = 1,
+           target_runs = NULL,
+           winner_side = NULL,
+           result_summary = NULL,
+           last_event_seq = ?,
+           updated_at = ?
+       WHERE id = ?`,
+    ).run(tossWinnerSide, tossDecision, nextSeq, timestamp, matchId)
+
+    db.prepare(
+      `UPDATE innings
+       SET batting_team_side = ?, bowling_team_side = ?, status = 'in_progress',
+           started_at = ?, ended_at = NULL, target_runs = NULL
+       WHERE match_id = ? AND innings_number = 1`,
+    ).run(firstBattingSide, firstBowlingSide, timestamp, matchId)
+
+    db.prepare(
+      `UPDATE innings
+       SET batting_team_side = ?, bowling_team_side = ?, status = 'pending',
+           started_at = NULL, ended_at = NULL, target_runs = NULL
+       WHERE match_id = ? AND innings_number = 2`,
+    ).run(firstBowlingSide, firstBattingSide, matchId)
+
+    const eventPayload = {
+      matchId,
+      status: 'live',
+      restarted: true,
+      toss: { winnerSide: tossWinnerSide, decision: tossDecision },
+      firstBattingSide,
+      firstBowlingSide,
+    }
+
+    db.prepare(
+      `INSERT INTO match_events (match_id, seq, event_type, payload_json, created_at)
+       VALUES (?, ?, 'match_started', ?, ?)`,
+    ).run(matchId, nextSeq, JSON.stringify(eventPayload), timestamp)
+
+    const event = {
+      matchId,
+      seq: nextSeq,
+      eventType: 'match_started',
+      payload: eventPayload,
+      createdAt: timestamp,
+    }
+
+    const graph = loadMatchGraph(db, matchId)
+    const scoreboard = computeMatchScoreboard(graph)
+
+    return {
+      match: serializeMatchRow(graph.match),
+      scoreboard,
+      event,
+      pendingEvents: [event],
+    }
+  })
+
+  const result = tx.immediate()
+  if (matchEventBus) {
+    matchEventBus.emitBatch(result.pendingEvents)
+  }
+  return {
+    match: result.match,
+    scoreboard: result.scoreboard,
+    event: result.event,
+  }
+}

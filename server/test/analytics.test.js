@@ -418,7 +418,7 @@ describe('Analytics HTTP endpoint, live WS side-channel & fault isolation', () =
     // Ball 2 with backpressure on c1 -> c1 skips analytics WITHOUT disconnecting and still receives ball seq=2
     simulateBackpressure = true
     recordDelivery(harness.db, LIVE_MATCH_ID, { mode: 'manual', runsBatter: 6 }, { matchEventBus: harness.matchEventBus })
-    await c1.waitForMessage((m) => m.type === 'event' && m.seq === 2)
+    await c1.waitForMessage((m) => (m.type === 'ball' || m.type === 'event') && m.seq === 2)
     const a2 = await c2.waitForMessage((m) => m.type === 'analytics' && m.lastEventSeq === 2)
     assert.equal(a2.latestMomentumPoint.runs, 10)
     assert.equal(a2.latestMomentumPoint.legalBalls, 2)

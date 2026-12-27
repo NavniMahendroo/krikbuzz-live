@@ -106,6 +106,40 @@ export function createMatchPredictionRouter({ db, requireAuth, requireRole }) {
     res.status(200).json(result)
   })
 
+  // Required competition contract: match-specific leaderboard alias reusing getLeaderboard()
+  router.get('/:id/leaderboard', (req, res) => {
+    const parsedId = matchIdSchema.safeParse(req.params.id)
+    if (!parsedId.success) {
+      sendValidationError(res, parsedId.error)
+      return
+    }
+
+    let limit = 50
+    if (req.query.limit !== undefined) {
+      if (typeof req.query.limit !== 'string') {
+        res.status(400).json({
+          error: 'Validation Error',
+          message: 'limit must be provided once as a positive integer.',
+          details: [{ field: 'limit', message: 'Invalid limit query parameter.' }],
+        })
+        return
+      }
+      const parsedLimit = limitQuerySchema.safeParse(req.query.limit)
+      if (!parsedLimit.success) {
+        sendValidationError(res, parsedLimit.error)
+        return
+      }
+      limit = parsedLimit.data
+    }
+
+    const leaderboard = getLeaderboard(db, {
+      matchId: parsedId.data,
+      limit,
+    })
+
+    res.status(200).json(leaderboard)
+  })
+
   return router
 }
 

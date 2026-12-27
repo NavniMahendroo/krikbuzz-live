@@ -61,11 +61,11 @@ export function Layout({ route, children }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuToggleRef = useRef(null)
 
-  const homeActive = route.name === 'home'
-  const matchesActive = route.name === 'matches' || route.name === 'match'
+  const matchesActive = route.name === 'matches' || route.name === 'match' || (route.name === 'home' && Boolean(user))
   const leaderboardActive = route.name === 'leaderboard'
-  const isFullBleed = route.name === 'home'
+  const isFullBleed = route.name === 'home' && !user && !loading
   const isPublicLanding = route.name === 'home' && !user
+  const brandTarget = user ? '/matches' : '/'
   const closeMenu = () => setMenuOpen(false)
 
   useEffect(() => {
@@ -97,6 +97,7 @@ export function Layout({ route, children }) {
   const handleLogout = async () => {
     closeMenu()
     await logout()
+    navigate('/', { replace: true })
   }
 
   return (
@@ -108,9 +109,9 @@ export function Layout({ route, children }) {
       <header className="masthead">
         <div className="container masthead-inner">
           <a
-            href="/"
+            href={brandTarget}
             className="brand-link"
-            onClick={(e) => handleNavClick(e, '/', closeMenu)}
+            onClick={(e) => handleNavClick(e, brandTarget, closeMenu)}
           >
             <span className="brand-mark" aria-hidden="true">
               K
@@ -136,14 +137,6 @@ export function Layout({ route, children }) {
               ))
             ) : (
               <>
-                <a
-                  href="/"
-                  className={`nav-link${homeActive ? ' active' : ''}`}
-                  aria-current={homeActive ? 'page' : undefined}
-                  onClick={(e) => handleNavClick(e, '/', closeMenu)}
-                >
-                  Home
-                </a>
                 <a
                   href="/matches"
                   className={`nav-link${matchesActive ? ' active' : ''}`}
@@ -234,14 +227,6 @@ export function Layout({ route, children }) {
               ) : (
                 <>
                   <a
-                    href="/"
-                    className={`nav-link${homeActive ? ' active' : ''}`}
-                    aria-current={homeActive ? 'page' : undefined}
-                    onClick={(e) => handleNavClick(e, '/', closeMenu)}
-                  >
-                    Home
-                  </a>
-                  <a
                     href="/matches"
                     className={`nav-link${matchesActive ? ' active' : ''}`}
                     aria-current={matchesActive ? 'page' : undefined}
@@ -324,9 +309,6 @@ export function Layout({ route, children }) {
               </>
             ) : (
               <>
-                <a href="/" onClick={(e) => handleNavClick(e, '/')}>
-                  Home
-                </a>
                 <a href="/matches" onClick={(e) => handleNavClick(e, '/matches')}>
                   Matches
                 </a>

@@ -737,7 +737,7 @@ describe('Predictions, leaderboard, streaks, WS events & atomicity', () => {
     }
 
     await wsConn.waitForMessage((m) => m.type === 'event' && m.eventType === 'predictions_voided')
-    const events = wsConn.messages.filter((m) => m.type === 'event')
+    const events = wsConn.messages.filter((m) => m.type === 'ball' || m.type === 'event')
 
     // Strictly increasing seq from 1..N with zero gaps
     for (let i = 0; i < events.length; i++) {

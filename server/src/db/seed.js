@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { loadConfig } from '../config/env.js'
 import { openDatabase } from './connection.js'
 import { runMigrations } from './migrate.js'
+import { ensureDemoMatch } from '../services/demoSimulator.js'
 import { seedCompletedFixture } from './seedFixtures.js'
 
 /**
@@ -238,6 +239,7 @@ export function seedDatabase(db) {
   seedTx()
 
   const completedFixture = seedCompletedFixture(db)
+  const demoMatch = ensureDemoMatch(db)
 
   const totalMatches = db.prepare('SELECT COUNT(*) AS count FROM matches').get().count
   const totalPlayers = db.prepare('SELECT COUNT(*) AS count FROM players').get().count
@@ -251,6 +253,7 @@ export function seedDatabase(db) {
     totalInnings,
     totalDeliveries,
     completedFixture,
+    demoMatch,
   }
 }
 
