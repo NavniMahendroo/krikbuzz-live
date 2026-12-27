@@ -3,9 +3,13 @@
  * SQLite deployment. Does not rely on `trust proxy`.
  * State resets on process restart.
  */
-export function createRateLimiter({ windowMs, maxRequests, message }) {
+export function createRateLimiter({ windowMs, maxRequests, message, keyGenerator }) {
   const buckets = new Map()
   let lastPruneAt = Date.now()
+  const resolveKey =
+    typeof keyGenerator === 'function'
+      ? keyGenerator
+      : (req) => req.ip || req.socket?.remoteAddress || 'unknown'
 
   function prune(now) {
     if (now - lastPruneAt < windowMs) return
@@ -25,7 +29,7 @@ export function createRateLimiter({ windowMs, maxRequests, message }) {
     const now = Date.now()
     prune(now)
 
-    const key = req.ip || req.socket?.remoteAddress || 'unknown'
+    const key = resolveKey(req) || 'unknown'
     const cutoff = now - windowMs
     const timestamps = (buckets.get(key) ?? []).filter((ts) => ts > cutoff)
 

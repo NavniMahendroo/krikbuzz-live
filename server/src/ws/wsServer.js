@@ -129,6 +129,7 @@ export function createMatchWebSocketServer({
   let isShuttingDown = false
   let heartbeatTimer = null
   let unsubscribeBus = null
+  let unsubscribeChat = null
   let closePromise = null
 
   function isOriginAllowed(originHeader) {
@@ -653,8 +654,32 @@ export function createMatchWebSocketServer({
     })
   }
 
+  /**
+   * Forward live chat / chat_deleted events strictly outside the match_events
+   * sequence space and replay buffers. Backed-up sockets skip chat frames so
+   * chat traffic can never disconnect viewers from live cricket deliveries.
+   */
+  function handleChatEvent(chatEvent) {
+    if (!chatEvent || typeof chatEvent.matchId !== 'string') return
+    const room = clientsByMatch.get(chatEvent.matchId)
+    if (!room || room.size === 0) return
+
+    for (const client of Array.from(room)) {
+      if (client.closing || client.phase !== 'LIVE' || client.ws.readyState !== WebSocket.OPEN) {
+        continue
+      }
+      if (getBufferedBytes(client) > softBufferedAmount) {
+        continue
+      }
+      sendRaw(client, chatEvent)
+    }
+  }
+
   // Register exactly ONE wildcard listener on matchEventBus for the whole server
   unsubscribeBus = matchEventBus.onAny(handleMatchEvent)
+  // Register separate chat channel listener (never interacts with match_events.seq or replay buffers)
+  unsubscribeChat =
+    typeof matchEventBus.onChat === 'function' ? matchEventBus.onChat(handleChatEvent) : null
 
   heartbeatTimer = setInterval(() => {
     for (const room of Array.from(clientsByMatch.values())) {
@@ -690,6 +715,7 @@ export function createMatchWebSocketServer({
       roomCount: clientsByMatch.size,
       rooms,
       busSubscribed: unsubscribeBus !== null,
+      chatSubscribed: unsubscribeChat !== null,
     }
   }
 
@@ -708,6 +734,10 @@ export function createMatchWebSocketServer({
     if (unsubscribeBus) {
       unsubscribeBus()
       unsubscribeBus = null
+    }
+    if (unsubscribeChat) {
+      unsubscribeChat()
+      unsubscribeChat = null
     }
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer)
@@ -735,6 +765,10 @@ export function createMatchWebSocketServer({
     if (unsubscribeBus) {
       unsubscribeBus()
       unsubscribeBus = null
+    }
+    if (unsubscribeChat) {
+      unsubscribeChat()
+      unsubscribeChat = null
     }
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer)

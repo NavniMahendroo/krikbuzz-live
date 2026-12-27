@@ -5,6 +5,7 @@ import { checkDatabaseReady } from './db/connection.js'
 import { getMigrationStatus } from './db/migrate.js'
 import { createAuthMiddleware } from './middleware/auth.js'
 import { createAuthRouter } from './routes/authRoutes.js'
+import { createChatRouter } from './routes/chatRoutes.js'
 import { createMatchRouter } from './routes/matchRoutes.js'
 import {
   createLeaderboardRouter,
@@ -12,6 +13,7 @@ import {
 } from './routes/predictionRoutes.js'
 import { resolveJwtSecret } from './services/authService.js'
 import { createMatchEventBus } from './services/matchEventBus.js'
+import { createModerationService } from './services/moderationService.js'
 import { createWsTicketService } from './services/wsTicketService.js'
 
 /**
@@ -26,6 +28,13 @@ export function createApp({ db, config, options = {} }) {
   const { requireAuth, requireRole } = createAuthMiddleware({ db, jwtSecret })
   const matchEventBus = options.matchEventBus ?? createMatchEventBus()
   const wsTicketService = options.wsTicketService ?? createWsTicketService()
+  const moderationService =
+    options.moderationService ??
+    createModerationService({
+      apiKey: config.geminiApiKey,
+      model: config.geminiModel,
+      timeoutMs: config.chatModerationTimeoutMs,
+    })
 
   app.locals.auth = { requireAuth, requireRole }
   app.locals.matchEventBus = matchEventBus
@@ -107,6 +116,19 @@ export function createApp({ db, config, options = {} }) {
       db,
       requireAuth,
       requireRole,
+    }),
+  )
+
+  // Match chat & AI moderation routes (/api/matches/:id/chat, DELETE /:id/chat/:messageId)
+  app.use(
+    '/api/matches',
+    createChatRouter({
+      db,
+      matchEventBus,
+      moderationService,
+      requireAuth,
+      requireRole,
+      options: options.chat,
     }),
   )
 

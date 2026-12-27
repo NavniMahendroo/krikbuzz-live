@@ -13,6 +13,10 @@ export function createMatchEventBus() {
   const emitter = new EventEmitter()
   emitter.setMaxListeners(50)
 
+  // Separate emitter for chat events so chat never touches `onAny` or match event sequences.
+  const chatEmitter = new EventEmitter()
+  chatEmitter.setMaxListeners(50)
+
   function invokeSafely(listener, event) {
     try {
       listener(event)
@@ -23,6 +27,21 @@ export function createMatchEventBus() {
           matchId: event?.matchId ?? null,
           seq: event?.seq ?? null,
           eventType: event?.eventType ?? null,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      )
+    }
+  }
+
+  function invokeChatSafely(listener, event) {
+    try {
+      listener(event)
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: 'chat_event_listener_error',
+          matchId: event?.matchId ?? null,
+          type: event?.type ?? null,
           message: err instanceof Error ? err.message : String(err),
         }),
       )
@@ -54,6 +73,19 @@ export function createMatchEventBus() {
     emitBatch(events) {
       for (const event of events) {
         this.emitMatchEvent(event)
+      }
+    },
+    onChat(listener) {
+      chatEmitter.on('chat', listener)
+      return () => chatEmitter.off('chat', listener)
+    },
+    offChat(listener) {
+      chatEmitter.off('chat', listener)
+    },
+    emitChatEvent(event) {
+      const listeners = chatEmitter.listeners('chat')
+      for (const listener of listeners) {
+        invokeChatSafely(listener, event)
       }
     },
   }
