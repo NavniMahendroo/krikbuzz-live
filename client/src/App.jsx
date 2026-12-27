@@ -1,6 +1,7 @@
 import { Layout } from './components/Layout.jsx'
 import { navigate, useRoute } from './lib/router.js'
 import { AuthPage } from './pages/AuthPage.jsx'
+import { LeaderboardPage } from './pages/LeaderboardPage.jsx'
 import { MatchCentrePage } from './pages/MatchCentrePage.jsx'
 import { MatchesPage } from './pages/MatchesPage.jsx'
 
@@ -46,13 +47,7 @@ export function App() {
   } else if (route.name === 'match') {
     content = <MatchCentrePage key={route.params.id} matchId={route.params.id} />
   } else if (route.name === 'leaderboard') {
-    content = (
-      <ReservedRouteView
-        kicker="Stage 9C"
-        title="Leaderboard coming next"
-        body="Route reserved for fan prediction rankings, points breakdown, and streak stats, arriving in Stage 9C."
-      />
-    )
+    content = <LeaderboardPage />
   } else {
     content = (
       <ReservedRouteView

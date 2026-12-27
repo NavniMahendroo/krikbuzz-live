@@ -39,6 +39,7 @@ export function useMatchStream({
   token,
   onEvent,
   onCommentary,
+  onAnalytics,
   onResync,
 }) {
   const [streamStatus, setStreamStatus] = useState('idle')
@@ -47,6 +48,7 @@ export function useMatchStream({
 
   const onEventRef = useRef(onEvent)
   const onCommentaryRef = useRef(onCommentary)
+  const onAnalyticsRef = useRef(onAnalytics)
   const onResyncRef = useRef(onResync)
   const cursorRef = useRef(initialSince ?? 0)
   const tokenRef = useRef(token)
@@ -58,6 +60,10 @@ export function useMatchStream({
   useEffect(() => {
     onCommentaryRef.current = onCommentary
   }, [onCommentary])
+
+  useEffect(() => {
+    onAnalyticsRef.current = onAnalytics
+  }, [onAnalytics])
 
   useEffect(() => {
     onResyncRef.current = onResync
@@ -274,6 +280,13 @@ export function useMatchStream({
         if (frame.type === 'commentary') {
           if (typeof onCommentaryRef.current === 'function') {
             onCommentaryRef.current(frame)
+          }
+          return
+        }
+
+        if (frame.type === 'analytics') {
+          if (frame.matchId === matchId && typeof onAnalyticsRef.current === 'function') {
+            onAnalyticsRef.current(frame)
           }
         }
       })

@@ -146,6 +146,33 @@ export const matchesApi = {
       signal,
     })
   },
+  analytics(matchId, { signal } = {}) {
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/analytics`, { signal })
+  },
+  // Non-idempotent / rate-limited: callers must NEVER automatically retry failed calls.
+  ask(matchId, { question }, { token, signal } = {}) {
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
+      method: 'POST',
+      body: { question },
+      token,
+      signal,
+    })
+  },
+  myPredictions(matchId, { token, signal } = {}) {
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/predictions/me`, {
+      token,
+      signal,
+    })
+  },
+  // Non-idempotent: callers must NEVER automatically retry failed calls.
+  submitPrediction(matchId, { innings, over, bucket }, { token, signal } = {}) {
+    return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/predictions`, {
+      method: 'POST',
+      body: { innings, over, bucket },
+      token,
+      signal,
+    })
+  },
   start(matchId, payload, token) {
     return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/start`, {
       method: 'POST',
@@ -160,5 +187,21 @@ export const matchesApi = {
       body: payload ?? {},
       token,
     })
+  },
+}
+
+export const leaderboardApi = {
+  get({ matchId = null, limit = 50, signal } = {}) {
+    const params = new URLSearchParams()
+    if (limit !== undefined && limit !== null) params.set('limit', String(limit))
+    if (matchId) params.set('matchId', matchId)
+    const qs = params.toString()
+    return apiRequest(`/api/leaderboard${qs ? `?${qs}` : ''}`, { signal })
+  },
+  me(token, { matchId = null, signal } = {}) {
+    const params = new URLSearchParams()
+    if (matchId) params.set('matchId', matchId)
+    const qs = params.toString()
+    return apiRequest(`/api/leaderboard/me${qs ? `?${qs}` : ''}`, { token, signal })
   },
 }
