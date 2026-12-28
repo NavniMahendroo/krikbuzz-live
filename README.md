@@ -7,6 +7,9 @@ An **Editorial Matchday** full-stack live cricket match centre featuring ordered
 > **Important Notice — Simulated Fixtures**
 > All seeded matches in this repository are **simulated local demo fixtures** (`is_simulated = 1`) and are clearly labeled as such in the UI and API responses. They do not represent live international cricket feeds.
 
+### AI innings summaries
+Open the completed match **New Zealand vs Pakistan** (`nz-vs-pak-t20-completed`) to see an AI summary with 3 highlights for each innings. Summaries are generated when an innings ends. They are turned off for the looping `demo` match to save AI quota.
+
 ---
 
 ## Features
