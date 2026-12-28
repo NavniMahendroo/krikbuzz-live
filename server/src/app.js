@@ -58,6 +58,19 @@ export function createApp({ db, config, options = {} }) {
   const askMatchService =
     options.askMatchService ?? createAskMatchService({ geminiClient })
 
+  const recentMatchViews = new Map()
+  const markMatchViewed = (matchId) => {
+    if (typeof matchId === 'string' && matchId) {
+      recentMatchViews.set(matchId, Date.now())
+    }
+  }
+  let wsViewerCheck = () => false
+  const isMatchActive = (matchId) => {
+    if (wsViewerCheck(matchId)) return true
+    const lastView = recentMatchViews.get(matchId) ?? 0
+    return Date.now() - lastView < 120_000
+  }
+
   // Attach async commentary worker only when explicitly injected or when Gemini is configured
   // (respect explicit `options.attachCommentaryWorker === false` to keep Ask-only tests isolated)
   let commentaryWorker = options.commentaryWorker ?? null
@@ -70,7 +83,10 @@ export function createApp({ db, config, options = {} }) {
       db,
       matchEventBus,
       geminiClient,
-      options: options.commentary,
+      options: {
+        isMatchActive,
+        ...(options.commentary ?? {}),
+      },
     })
     // Avoid blasting Gemini free-tier quota with ~240 seeded historical deliveries on startup
     commentaryWorker.start({ runRecovery: false })
@@ -112,6 +128,10 @@ export function createApp({ db, config, options = {} }) {
   app.locals.wsTicketService = wsTicketService
   app.locals.commentaryWorker = commentaryWorker
   app.locals.inningsSummaryWorker = inningsSummaryWorker
+  app.locals.markMatchViewed = markMatchViewed
+  app.locals.setWsViewerCheck = (fn) => {
+    if (typeof fn === 'function') wsViewerCheck = fn
+  }
 
   app.disable('x-powered-by')
   // Narrow hop-count trust proxy (never blind `true`). 0 disables proxy header trust locally;
@@ -208,6 +228,7 @@ export function createApp({ db, config, options = {} }) {
       matchEventBus,
       askMatchService,
       inningsSummaryWorker,
+      markMatchViewed,
       tryAuthenticateUserId,
       requireAuth,
       requireRole,

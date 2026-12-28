@@ -128,7 +128,6 @@ export function Layout({ route, children }) {
               K
             </span>
             <span className="brand-wordmark">Krikbuzz Live</span>
-            <span className="brand-edition">Editorial Matchday</span>
           </a>
 
           <nav

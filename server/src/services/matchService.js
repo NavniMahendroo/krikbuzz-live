@@ -53,6 +53,7 @@ function serializeMatchRow(row) {
       ? { winnerSide: row.toss_winner_side, decision: row.toss_decision }
       : null,
     currentInnings: row.current_innings,
+    currentCycle: row.current_cycle ?? 1,
     targetRuns: row.target_runs,
     winnerSide: row.winner_side,
     resultSummary: row.result_summary,
@@ -261,44 +262,65 @@ export function getMatchDetail(db, matchId) {
  * - While `hasMore === true`, continue with `?since=<nextSince>` (never `lastEventSeq`).
  * - `lastEventSeq` is the global match-wide event head (includes non-ball events).
  */
-export function getBallsSince(db, matchId, { since = 0, limit = 100 } = {}) {
+export function getBallsSince(
+  db,
+  matchId,
+  { since = 0, limit = 10000, currentCycleOnly = false } = {},
+) {
   const readSnapshot = db.transaction(() => {
-    const matchRow = db.prepare('SELECT id, last_event_seq FROM matches WHERE id = ?').get(matchId)
+    const matchRow = db
+      .prepare('SELECT id, last_event_seq, current_cycle FROM matches WHERE id = ?')
+      .get(matchId)
     if (!matchRow) {
       throw createHttpError(404, 'Not Found', `Match '${matchId}' was not found.`)
     }
 
+    const activeCycle = matchRow.current_cycle ?? 1
+    // Read from append-only `match_events` so looping `demo` match history is preserved forever.
     const rows = db
       .prepare(
-        `SELECT
-           d.*,
-           ps.name AS striker_name,
-           pn.name AS non_striker_name,
-           pb.name AS bowler_name,
-           pd.name AS dismissed_player_name
-         FROM deliveries d
-         LEFT JOIN players ps ON ps.id = d.striker_id
-         LEFT JOIN players pn ON pn.id = d.non_striker_id
-         LEFT JOIN players pb ON pb.id = d.bowler_id
-         LEFT JOIN players pd ON pd.id = d.dismissed_player_id
-         WHERE d.match_id = ? AND d.seq > ?
-         ORDER BY d.seq ASC
-         LIMIT ?`,
+        `SELECT seq, payload_json, created_at
+         FROM match_events
+         WHERE match_id = ? AND event_type = 'ball' AND seq > ?
+         ORDER BY seq ASC`,
       )
-      .all(matchId, since, limit + 1)
+      .all(matchId, since)
 
-    const hasMore = rows.length > limit
-    const pageRows = hasMore ? rows.slice(0, limit) : rows
-    const balls = pageRows.map(serializeBallRow)
-    const nextSince = balls.length > 0 ? balls[balls.length - 1].seq : since
+    const matchedBalls = []
+    let hasMore = false
+    for (const row of rows) {
+      let payload
+      try {
+        payload = JSON.parse(row.payload_json)
+      } catch {
+        continue
+      }
+      const delivery = payload?.delivery
+      if (!delivery) continue
+      const deliveryCycle = delivery.cycleNumber ?? 1
+      if (currentCycleOnly && deliveryCycle !== activeCycle) continue
+      if (matchedBalls.length >= limit) {
+        hasMore = true
+        break
+      }
+      matchedBalls.push({
+        ...delivery,
+        seq: row.seq,
+        cycleNumber: deliveryCycle,
+      })
+    }
+
+    const nextSince =
+      matchedBalls.length > 0 ? matchedBalls[matchedBalls.length - 1].seq : since
 
     return {
       matchId: matchRow.id,
       since,
       nextSince,
       lastEventSeq: matchRow.last_event_seq,
+      currentCycle: activeCycle,
       hasMore,
-      balls,
+      balls: matchedBalls,
     }
   })
 
@@ -621,9 +643,15 @@ export function recordDeliveryInTx(db, matchId, input = {}, options = {}) {
     targetRuns: match.target_runs,
   })
 
+  const currentCycle = match.current_cycle ?? 1
+  const serializedBallWithCycle = {
+    ...serializedBall,
+    cycleNumber: currentCycle,
+  }
+
   const ballEventPayload = {
     matchId,
-    delivery: serializedBall,
+    delivery: serializedBallWithCycle,
     inningsSummary: {
       inningsNumber: activeScoreboardBeforeTransition.inningsNumber,
       runs: activeScoreboardBeforeTransition.runs,
@@ -671,6 +699,7 @@ export function recordDeliveryInTx(db, matchId, input = {}, options = {}) {
   if (deliveryIndex === 1) {
     const { lockedCount } = lockOverPredictionsInTx(db, {
       matchId,
+      cycleNumber: currentCycle,
       inningsNumber: activeInnings.innings_number,
       overNumber,
       timestamp,
@@ -699,6 +728,7 @@ export function recordDeliveryInTx(db, matchId, input = {}, options = {}) {
   if (overStats.legal_balls === 6) {
     const settled = settleCompletedOverInTx(db, {
       matchId,
+      cycleNumber: currentCycle,
       inningsNumber: activeInnings.innings_number,
       overNumber,
       actualRuns: overStats.actual_runs,
@@ -749,6 +779,7 @@ export function recordDeliveryInTx(db, matchId, input = {}, options = {}) {
 
     const { voidedCount } = voidRemainingInningsPredictionsInTx(db, {
       matchId,
+      cycleNumber: currentCycle,
       inningsNumber: 1,
       timestamp,
     })
@@ -779,6 +810,7 @@ export function recordDeliveryInTx(db, matchId, input = {}, options = {}) {
 
     const { voidedCount } = voidRemainingInningsPredictionsInTx(db, {
       matchId,
+      cycleNumber: currentCycle,
       inningsNumber: 2,
       timestamp,
     })
@@ -896,8 +928,20 @@ export function restartDemoMatchCycle(
     }
 
     const timestamp = nowIso()
-    voidRemainingInningsPredictionsInTx(db, { matchId, inningsNumber: 1, timestamp })
-    voidRemainingInningsPredictionsInTx(db, { matchId, inningsNumber: 2, timestamp })
+    const endingCycle = match.current_cycle ?? 1
+    const nextCycle = endingCycle + 1
+    voidRemainingInningsPredictionsInTx(db, {
+      matchId,
+      cycleNumber: endingCycle,
+      inningsNumber: 1,
+      timestamp,
+    })
+    voidRemainingInningsPredictionsInTx(db, {
+      matchId,
+      cycleNumber: endingCycle,
+      inningsNumber: 2,
+      timestamp,
+    })
 
     // Clear previous cycle deliveries only (match_events history stays intact & monotonic)
     db.prepare('DELETE FROM deliveries WHERE match_id = ?').run(matchId)
@@ -913,13 +957,14 @@ export function restartDemoMatchCycle(
            toss_winner_side = ?,
            toss_decision = ?,
            current_innings = 1,
+           current_cycle = ?,
            target_runs = NULL,
            winner_side = NULL,
            result_summary = NULL,
            last_event_seq = ?,
            updated_at = ?
        WHERE id = ?`,
-    ).run(tossWinnerSide, tossDecision, nextSeq, timestamp, matchId)
+    ).run(tossWinnerSide, tossDecision, nextCycle, nextSeq, timestamp, matchId)
 
     db.prepare(
       `UPDATE innings
@@ -939,6 +984,7 @@ export function restartDemoMatchCycle(
       matchId,
       status: 'live',
       restarted: true,
+      cycleNumber: nextCycle,
       toss: { winnerSide: tossWinnerSide, decision: tossDecision },
       firstBattingSide,
       firstBowlingSide,

@@ -519,24 +519,63 @@ describe('Async AI ball-by-ball commentary worker & recovery', () => {
     }
   })
 
-  it('skips automatic commentary for demo match and ignores deleted deliveries without FK errors', async () => {
+  it('batches demo AI commentary with viewer-aware + daily-cap guards and ignores deleted deliveries without FK errors', async () => {
     let calls = 0
+    let active = false
     const gemini = createGeminiClient({
       apiKey: 'test-key',
       model: 'gemini-test',
-      fetchImpl: async () => {
+      fetchImpl: async (_url, init) => {
         calls += 1
-        return makeGeminiOk({ commentary: 'Should not run for demo or deleted ball.' })
+        const payload = JSON.parse(JSON.parse(init.body).contents[0].parts[0].text)
+        const items = payload.deliveries.map((d) => ({
+          deliveryId: d.deliveryId,
+          commentary: `Demo batch commentary for seq ${d.seq}.`,
+        }))
+        return makeGeminiOk({ items })
       },
     })
 
     harness = await createAiHarness({
       geminiClient: gemini,
-      commentaryOptions: { maxConcurrency: 1, maxQueueSize: 5, maxAttempts: 2 },
+      commentaryOptions: {
+        maxConcurrency: 1,
+        maxQueueSize: 10,
+        maxAttempts: 2,
+        demoBatchIntervalMs: 60_000,
+        demoBatchSize: 30,
+        demoDailyCap: 1,
+        isMatchActive: () => active,
+      },
     })
 
-    // demo match ball is ignored automatically
-    recordDelivery(harness.db, 'demo', { mode: 'manual', runsBatter: 4 }, { matchEventBus: harness.matchEventBus })
+    // Queue 2 demo balls while nobody is watching -> 0 Gemini calls!
+    const d1 = recordDelivery(harness.db, 'demo', { mode: 'manual', runsBatter: 4 }, { matchEventBus: harness.matchEventBus }).delivery
+    const d2 = recordDelivery(harness.db, 'demo', { mode: 'manual', runsBatter: 1 }, { matchEventBus: harness.matchEventBus }).delivery
+    const idleResult = await harness.commentaryWorker.flushDemoBatch()
+    assert.equal(idleResult.reason, 'no_active_viewers')
+    assert.equal(calls, 0)
+
+    // Once a viewer joins, ONE Gemini call covers BOTH waiting demo balls!
+    active = true
+    const activeResult = await harness.commentaryWorker.flushDemoBatch()
+    assert.equal(activeResult.reason, 'ok')
+    assert.equal(activeResult.flushed, 2)
+    assert.equal(calls, 1)
+    assert.equal(
+      harness.db.prepare('SELECT status FROM ai_commentary WHERE delivery_id = ?').get(d1.id).status,
+      'ready',
+    )
+    assert.equal(
+      harness.db.prepare('SELECT status FROM ai_commentary WHERE delivery_id = ?').get(d2.id).status,
+      'ready',
+    )
+
+    // 3rd ball hits demoDailyCap=1 -> paused cleanly, reserving quota for chat/Ask!
+    recordDelivery(harness.db, 'demo', { mode: 'manual', runsBatter: 6 }, { matchEventBus: harness.matchEventBus })
+    const capResult = await harness.commentaryWorker.flushDemoBatch()
+    assert.equal(capResult.reason, 'daily_cap_reached')
+    assert.equal(calls, 1)
 
     // Enqueue a non-existent delivery ID -> exits cleanly without throwing FK constraint error
     const errLogs = []
@@ -549,7 +588,7 @@ describe('Async AI ball-by-ball commentary worker & recovery', () => {
       console.error = origErr
     }
 
-    assert.equal(calls, 0)
+    assert.equal(calls, 1)
     assert.equal(errLogs.length, 0)
   })
 

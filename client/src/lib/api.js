@@ -137,11 +137,12 @@ export const matchesApi = {
   detail(matchId, { signal } = {}) {
     return apiRequest(`/api/matches/${encodeURIComponent(matchId)}`, { signal })
   },
-  balls(matchId, { since = 0, limit = 200, signal } = {}) {
+  balls(matchId, { since = 0, limit = 200, currentCycle = false, signal } = {}) {
     const params = new URLSearchParams({
       since: String(since),
       limit: String(limit),
     })
+    if (currentCycle) params.set('currentCycle', '1')
     return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/balls?${params}`, { signal })
   },
   commentary(matchId, { sinceSeq = 0, limit = 100, signal } = {}) {

@@ -38,10 +38,10 @@ krikbuzz-live/
 ├── client/                    # React 19 + Vite SPA & installable PWA
 │   ├── public/                # manifest.webmanifest, sw.js, theme-init.js, icons
 │   └── src/
-│       ├── components/        # Layout, ThemeToggleButton, StatusPill, match/* panels
+│       ├── components/        # Layout, ThemeToggleButton, ProfileSettingsPopover, StatusPill, match/* panels
 │       ├── context/           # AuthContext, ThemeContext
-│       ├── hooks/             # useMatchStream (WS replay + live updates)
-│       ├── lib/               # api.js, format.js, router.js
+│       ├── hooks/             # useMatchStream (WS replay + live updates), usePwaInstall
+│       ├── lib/               # api.js, format.js, router.js, offlineScorecardStore.js, registerServiceWorker.js
 │       ├── pages/             # LandingPage, MatchesPage, MatchCentrePage, LeaderboardPage, AuthPage
 │       └── styles/            # tokens.css, global.css
 ├── server/                    # Node.js 26 + Express 5 + ws + better-sqlite3
@@ -84,12 +84,12 @@ krikbuzz-live/
 ## Realtime Streaming (`/ws`)
 
 - Connections use `/ws?matchId=<id>&since=<seq>[&ticket=<ticket>]`.
-- In production, the WebSocket `Origin` header is validated against `CLIENT_ORIGIN`.
+- Clients with **no `Origin` header** (e.g., `wscat`, CLI/automated test runners) are accepted in all environments; browser requests with a present `Origin` header are strictly validated against `CLIENT_ORIGIN` (unknown/`null` origins rejected with `403`).
 - Each client runs a race-free replay state machine:
   `BUFFERING -> REPLAYING -> FLUSHING -> LIVE`
 - Uses a single `matchEventBus.onAny` subscription for the server.
-- Supports duplicate suppression, gap detection, `cursor_ahead_of_head` resync recovery, heartbeat pings, and slow-consumer termination.
-- Side-channel events (`chat`, `chat_deleted`, `analytics`, `commentary`) are broadcast alongside ordered `ball` events.
+- Supports duplicate suppression, gap detection, `cursor_ahead_of_head` resync recovery, heartbeat pings, slow-consumer termination, and `hasActiveClients(matchId)` viewer tracking for `demo` AI batching.
+- Side-channel events (`chat`, `chat_deleted`, `analytics`, `commentary`, `innings_summary`) are broadcast alongside ordered `ball` events without mutating `match_events.seq`.
 
 ---
 
@@ -100,8 +100,8 @@ krikbuzz-live/
 | `GET /api/health` | Exact liveness contract: `{"status":"ok"}` |
 | `GET /api/ready` | Database connectivity, WAL/FK status, and migration version |
 | `/api/auth/*` | Signup (`fan` only), login, `me`, logout, single-use WS ticket |
-| `/api/matches/*` | Match list/detail, balls, analytics, commentary, Ask Match, admin start/simulate |
-| `/api/matches/:id/predictions/*` | Over-run bucket predictions and locking/settlement |
+| `/api/matches/*` | Match list/detail, append-only `/balls` (`limit` default/max `10000`, `?currentCycle=1` filter), analytics, commentary, innings summaries & admin retry, Ask Match, admin start/simulate |
+| `/api/matches/:id/predictions/*` | Cycle-scoped over-run bucket predictions (`003_demo_cycles_and_history.sql`), locking, settlement & voiding |
 | `/api/matches/:id/chat` | Public chat history, fail-closed AI-moderated `POST`, admin soft-delete |
 | `/api/leaderboard/*` | Deterministic rankings and exact-hit streaks |
 
@@ -113,9 +113,10 @@ All AI features share a fail-closed Gemini REST client (`x-goog-api-key` header,
 
 - **Chat Moderation (`moderationService.js`)** — Moderates every `POST /api/matches/:id/chat` before persistence. Fails closed (`422` rejected, `503` unavailable).
 - **Ask Match (`askMatchService.js`)** — Grounded match Q&A (`POST /api/matches/:id/ask`) with server-side citation allowlist validation against stored match facts and heuristic estimates.
-- **Innings Summaries (`inningsSummaryService.js`)** — Generates and persists verified 3-highlight summaries when an innings completes.
-- **Ball-by-Ball Commentary (`commentaryService.js`)** — Runs asynchronously for newly bowled live deliveries.
-  - Skips the looping `demo` match and disables startup historical backfill (`runRecovery: false`) to protect free-tier Gemini quota.
+- **Innings Summaries (`inningsSummaryService.js`)** — Generates and persists verified 3-highlight summaries when an innings completes (`002_innings_summaries.sql`), with bounded `429` cooldown retry, immutable `completed` rows, and admin-only `POST .../summary/retry` recovery preserving attempt counts.
+- **Ball-by-Ball Commentary (`commentaryService.js`)** — Runs asynchronously for newly bowled live deliveries with a `30s` HTTP `429` cooldown circuit breaker.
+  - Historical backfill on startup is disabled (`runRecovery: false`) to protect free-tier Gemini quota.
+  - On the looping `demo` match, commentary is **viewer-aware, daily-capped (`120/day` UTC), and batched** (1 Gemini call covers up to 30 waiting balls every `60s`, and `0` calls fire when nobody is watching `demo`).
 
 ---
 
@@ -123,10 +124,19 @@ All AI features share a fail-closed Gemini REST client (`x-goog-api-key` header,
 
 - Passwords hashed with `bcrypt` (12 rounds, 72-byte UTF-8 boundary check).
 - HS256 JWTs with live SQLite role lookup (`fan` / `admin`).
-- Per-user and per-IP rate limiting with explicit `TRUST_PROXY_HOPS` (never blind `trust proxy = true`).
+- Per-user and per-IP rate limiting (`signup`: `100 / 15m`, `login`: `15 / 15m`, `ws-ticket`: `30 / 1m`, `chat`: `5 / 10s`, `ask`: `10 / 60s`) with explicit `TRUST_PROXY_HOPS` (never blind `trust proxy = true`).
 - Narrow Helmet CSP aligned with bundled assets, Google Fonts, and same-origin WebSockets.
 - Single-use, short-lived opaque WebSocket tickets for authenticated WS connections.
 - Production error handler masks unexpected `500` errors while preserving intentional `503 Service Unavailable` messages.
+
+---
+
+## Offline PWA & Persistence Schema
+
+- **Migrations:** `001_initial_schema.sql` (core tables), `002_innings_summaries.sql` (AI 3-highlight summaries), `003_demo_cycles_and_history.sql` (`matches.current_cycle` + cycle-scoped prediction uniqueness so fans can re-predict overs across `demo` restarts while preserving leaderboard history).
+- **Balls History:** `GET /api/matches/:id/balls?since=` reads directly from append-only `match_events` (`event_type = 'ball'`), keeping past `demo` cycles permanently accessible while Match Centre passes `?currentCycle=1` for clean active-cycle rendering.
+- **PWA Shell (`krikbuzz-shell-v2`):** `cache-first` for hashed `/assets/*`, `stale-while-revalidate` for unhashed public files, `network-first` navigation fallback to `/`; strictly excludes non-`GET`, cross-origin, `/ws`, `/api/*`, `Authorization`, and `no-store`.
+- **IndexedDB Store (`SNAPSHOT_VERSION = 2`):** Stores only allowlisted public cricket scorecards and completed 3-highlight AI summaries (keyed by `matchId`, v1-compatible) powering offline `/matches` discovery and offline scorecard rendering.
 
 ---
 

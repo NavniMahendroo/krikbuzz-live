@@ -74,6 +74,9 @@ function compareSettledChronology(a, b) {
   if (matchA < matchB) return -1
   if (matchA > matchB) return 1
 
+  if ((a.cycle_number ?? 1) !== (b.cycle_number ?? 1)) {
+    return (a.cycle_number ?? 1) - (b.cycle_number ?? 1)
+  }
   if (a.innings_number !== b.innings_number) return a.innings_number - b.innings_number
   if (a.over_number !== b.over_number) return a.over_number - b.over_number
   return a.id - b.id
@@ -108,6 +111,7 @@ function serializePredictionRow(row) {
     id: row.id,
     matchId: row.match_id,
     userId: row.user_id,
+    cycleNumber: row.cycle_number ?? 1,
     innings: row.innings_number,
     over: row.over_number,
     bucket: row.bucket,
@@ -167,7 +171,7 @@ function summarizeUserRows(rows) {
 export function submitPrediction(db, { userId, matchId, innings, over, bucket }) {
   const tx = db.transaction(() => {
     const match = db
-      .prepare('SELECT id, status, total_overs FROM matches WHERE id = ?')
+      .prepare('SELECT id, status, total_overs, current_cycle FROM matches WHERE id = ?')
       .get(matchId)
     if (!match) {
       throw createHttpError(404, 'Not Found', `Match '${matchId}' was not found.`)
@@ -215,16 +219,17 @@ export function submitPrediction(db, { userId, matchId, innings, over, bucket })
       )
     }
 
+    const cycleNumber = match.current_cycle ?? 1
     const timestamp = nowIso()
     let insertedId
     try {
       const result = db
         .prepare(
           `INSERT INTO predictions (
-             user_id, match_id, innings_number, over_number, bucket, status, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
+             user_id, match_id, cycle_number, innings_number, over_number, bucket, status, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
         )
-        .run(userId, matchId, innings, over, bucket, timestamp, timestamp)
+        .run(userId, matchId, cycleNumber, innings, over, bucket, timestamp, timestamp)
       insertedId = Number(result.lastInsertRowid)
     } catch (err) {
       if (
@@ -253,14 +258,17 @@ export function submitPrediction(db, { userId, matchId, innings, over, bucket })
 /**
  * Lock all pending predictions for an over when its first delivery is recorded.
  */
-export function lockOverPredictionsInTx(db, { matchId, inningsNumber, overNumber, timestamp }) {
+export function lockOverPredictionsInTx(
+  db,
+  { matchId, cycleNumber = 1, inningsNumber, overNumber, timestamp },
+) {
   const result = db
     .prepare(
       `UPDATE predictions
        SET status = 'locked', updated_at = ?
-       WHERE match_id = ? AND innings_number = ? AND over_number = ? AND status = 'pending'`,
+       WHERE match_id = ? AND cycle_number = ? AND innings_number = ? AND over_number = ? AND status = 'pending'`,
     )
-    .run(timestamp, matchId, inningsNumber, overNumber)
+    .run(timestamp, matchId, cycleNumber, inningsNumber, overNumber)
 
   return { lockedCount: result.changes }
 }
@@ -271,17 +279,17 @@ export function lockOverPredictionsInTx(db, { matchId, inningsNumber, overNumber
  */
 export function settleCompletedOverInTx(
   db,
-  { matchId, inningsNumber, overNumber, actualRuns, timestamp },
+  { matchId, cycleNumber = 1, inningsNumber, overNumber, actualRuns, timestamp },
 ) {
   const actualBucket = getBucketForRuns(actualRuns)
   const rows = db
     .prepare(
       `SELECT id, bucket
        FROM predictions
-       WHERE match_id = ? AND innings_number = ? AND over_number = ? AND status IN ('pending', 'locked')
+       WHERE match_id = ? AND cycle_number = ? AND innings_number = ? AND over_number = ? AND status IN ('pending', 'locked')
        ORDER BY id ASC`,
     )
-    .all(matchId, inningsNumber, overNumber)
+    .all(matchId, cycleNumber, inningsNumber, overNumber)
 
   if (rows.length === 0) {
     return {
@@ -342,7 +350,10 @@ export function settleCompletedOverInTx(
  * Idempotently void any remaining pending/locked predictions for an innings that has ended
  * (covers partial overs and unbowled future overs without scoring incomplete data).
  */
-export function voidRemainingInningsPredictionsInTx(db, { matchId, inningsNumber, timestamp }) {
+export function voidRemainingInningsPredictionsInTx(
+  db,
+  { matchId, cycleNumber = 1, inningsNumber, timestamp },
+) {
   const result = db
     .prepare(
       `UPDATE predictions
@@ -352,9 +363,9 @@ export function voidRemainingInningsPredictionsInTx(db, { matchId, inningsNumber
            points_awarded = NULL,
            settled_at = ?,
            updated_at = ?
-       WHERE match_id = ? AND innings_number = ? AND status IN ('pending', 'locked')`,
+       WHERE match_id = ? AND cycle_number = ? AND innings_number = ? AND status IN ('pending', 'locked')`,
     )
-    .run(timestamp, timestamp, matchId, inningsNumber)
+    .run(timestamp, timestamp, matchId, cycleNumber, inningsNumber)
 
   return { voidedCount: result.changes }
 }
@@ -371,18 +382,25 @@ function assertMatchExists(db, matchId) {
  */
 export function getUserMatchPredictions(db, { userId, matchId }) {
   const readTx = db.transaction(() => {
-    assertMatchExists(db, matchId)
+    const match = db
+      .prepare('SELECT id, current_cycle FROM matches WHERE id = ?')
+      .get(matchId)
+    if (!match) {
+      throw createHttpError(404, 'Not Found', `Match '${matchId}' was not found.`)
+    }
+    const activeCycle = match.current_cycle ?? 1
     const rows = db
       .prepare(
         `SELECT *
          FROM predictions
-         WHERE user_id = ? AND match_id = ?
+         WHERE user_id = ? AND match_id = ? AND cycle_number = ?
          ORDER BY innings_number ASC, over_number ASC, id ASC`,
       )
-      .all(userId, matchId)
+      .all(userId, matchId, activeCycle)
 
     return {
       matchId,
+      cycleNumber: activeCycle,
       predictions: rows.map(serializePredictionRow),
       summary: summarizeUserRows(rows),
     }

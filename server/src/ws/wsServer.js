@@ -104,7 +104,7 @@ export function createMatchWebSocketServer({
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS
   const shutdownGraceMs = options.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS
   const maxUnexpectedMessages = options.maxUnexpectedMessages ?? DEFAULT_MAX_UNEXPECTED_MESSAGES
-  const allowMissingOrigin = options.allowMissingOrigin ?? !config.isProduction
+  const allowMissingOrigin = options.allowMissingOrigin ?? true
   const allowedOrigins = normalizeAllowedOrigins({ config, options })
 
   const selectMatchHead = db.prepare('SELECT id, last_event_seq FROM matches WHERE id = ?')
@@ -865,10 +865,16 @@ export function createMatchWebSocketServer({
     return () => httpServer.off('upgrade', handleUpgrade)
   }
 
+  function hasActiveClients(matchId) {
+    const room = clientsByMatch.get(matchId)
+    return Boolean(room && room.size > 0)
+  }
+
   return {
     wss,
     attach,
     handleUpgrade,
+    hasActiveClients,
     close,
     forceClose,
     getStats,

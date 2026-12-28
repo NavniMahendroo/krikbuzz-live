@@ -1,5 +1,7 @@
 # Krikbuzz Live
 
+**Live Demo:** [https://krikbuzz-live-a4os.onrender.com/](https://krikbuzz-live-a4os.onrender.com/)
+
 An **Editorial Matchday** full-stack live cricket match centre featuring ordered WebSocket ball-by-ball replay, over-run predictions with exact-hit streaks and leaderboard rankings, AI-moderated live fan chat, heuristic win probability and match momentum analytics, async AI commentary, and grounded match Q&A.
 
 > **Important Notice — Simulated Fixtures**
@@ -11,8 +13,8 @@ An **Editorial Matchday** full-stack live cricket match centre featuring ordered
 
 - **Flagship Editorial Landing Page (`/`)** — Full-width dusk cricket stadium hero (original locally bundled artwork), smooth-scroll section navigation (`Live`, `Analytics`, `Commentary`, `Predictions`, `Community`), real API-backed previews, and clean auth flow (public CTAs → `/auth`; login/signup → `/matches` dashboard; sign out → `/`).
 - **Match Centre & Scoring Engine** — Ball-by-ball commentary feed, innings scorecards, batters/bowlers stats, fall of wickets, extras (wides, no-balls, byes, leg-byes), strike rotation, free-hit state machine, deterministic bowler selection, and `?tab=` deep linking.
-- **Always-Live Looping Demo Match (`id: "demo"`)** — Background simulator bowling 1 simulated delivery every `2.5s` (≤ `3s`) through the normal scoring, analytics, commentary, and WebSocket pipeline, automatically restarting a fresh match cycle when completed while preserving monotonic `match_events.seq` history (never runs in `NODE_ENV=test`).
-- **Race-Free Realtime Streaming** — WebSocket `/ws` fanout using a `BUFFERING -> REPLAYING -> FLUSHING -> LIVE` state machine emitting **`"type": "ball"`** with increasing integer `"seq"` for every delivery (live and replayed), gap detection, duplicate suppression, slow-consumer termination, and isolated side-channel broadcasting (`chat`, `chat_deleted`, `analytics`, `commentary`).
+- **Always-Live Looping Demo Match (`id: "demo"`)** — Background simulator bowling 1 simulated delivery every `2.5s` (≤ `3s`) through the normal scoring, analytics, commentary, and WebSocket pipeline, automatically restarting a fresh match cycle (`current_cycle + 1`) when completed while preserving monotonic `match_events.seq` history and full `/balls` history (never runs in `NODE_ENV=test`).
+- **Race-Free Realtime Streaming** — WebSocket `/ws` fanout using a `BUFFERING -> REPLAYING -> FLUSHING -> LIVE` state machine emitting **`"type": "ball"`** with increasing integer `"seq"` for every delivery (live and replayed), gap detection, duplicate suppression, slow-consumer termination, no-`Origin` support for non-browser/CLI clients (unknown browser origins still blocked with `403`), and isolated side-channel broadcasting (`chat`, `chat_deleted`, `analytics`, `commentary`, `innings_summary`).
 - **Authentication & Role-Based Access Control (RBAC)** — Fan signup (strictly `fan`; rejects client-supplied `role`), bcrypt hashing (12 rounds, 72-byte UTF-8 boundary, dummy-hash login comparison), HS256 JWT with issuer/audience, live SQLite role lookup, safe env-based admin bootstrap, and single-use opaque 30-second WebSocket tickets.
 - **Admin Match Simulation** — Server-enforced admin-only match start and random/manual delivery simulation with non-idempotent safety (never auto-retried on ambiguous errors).
 - **Predictions, Streaks & Leaderboard** — Fan over-run bucket predictions (`0-5`, `6-10`, `11+`), atomic lock on the first ball of an over (including illegal deliveries), settlement (`10` exact / `3` adjacent / `0` miss), innings-end voiding, exact-hit streak tracking, deterministic leaderboard ranking (`totalPoints DESC`, `exactCount DESC`, `bestStreak DESC`, `userId ASC`), and both `GET /api/leaderboard` and `GET /api/matches/:id/leaderboard`.
@@ -20,7 +22,7 @@ An **Editorial Matchday** full-stack live cricket match centre featuring ordered
 - **Analytics & Win Probability** — Deterministic `heuristic-t20-v1` win probability and over-by-over momentum SVG chart (with keyboard navigation and screen-reader table).
 - **Async AI Commentary, Grounded Ask Match & Innings Summaries** — Non-blocking, bounded, crash-recoverable Gemini commentary worker with fallback commentary and `429` cooldown circuit breaker; grounded `POST /api/matches/:id/ask` with server-side citation allowlist validation; and **"THE INNINGS, DECODED"** — persisted 3-highlight AI innings summaries generated automatically when an innings completes, validated strictly against stored match facts with live WebSocket updates and admin-only retry recovery.
 - **Installable Offline Scorecard PWA** — Web App Manifest, native `beforeinstallprompt` install support, service worker (`krikbuzz-shell-v2`) with cache-first hashed assets, stale-while-revalidate public files, and network-first SPA fallback (excluding `/api/*`, `/ws`, and authenticated requests), plus versioned IndexedDB (`SNAPSHOT_VERSION = 2`) storing public scorecards and completed 3-highlight AI summaries with offline `/matches` discovery.
-- **Editorial Matchday UI** — React 19 + Vite frontend with Light/Dark themes (zero-flash `/theme-init.js`), Barlow Condensed & DM Sans typography, accessible keyboard tab navigation (`ArrowLeft`/`ArrowRight`/`Home`/`End`), and responsive layouts from `320px` to desktop.
+- **Match Centre & UI Polish** — React 19 + Vite frontend with animated sun/moon rise-and-set + stadium floodlight Light/Dark theme toggle (zero-flash `/theme-init.js`), bubbly pop-out Profile & Settings card (`fan`/`admin`), Barlow Condensed & DM Sans typography, accessible keyboard tab navigation (`ArrowLeft`/`ArrowRight`/`Home`/`End`), and responsive layouts from `320px` to desktop.
 
 ---
 
@@ -33,7 +35,7 @@ krikbuzz-live/
 ├── client/                  # React 19 + Vite SPA
 │   ├── public/              # favicon.svg, hero-stadium.jpg, icon-192.png, icon-512.png, manifest.webmanifest, sw.js, theme-init.js
 │   └── src/
-│       ├── components/      # Layout, StatusPill, AsyncState, match/* panels
+│       ├── components/      # Layout, ThemeToggleButton, ProfileSettingsPopover, StatusPill, AsyncState, match/* panels
 │       ├── context/         # AuthContext, ThemeContext
 │       ├── hooks/           # useMatchStream (WS replay + side-channels)
 │       ├── lib/             # api.js, format.js, router.js
@@ -127,7 +129,7 @@ All secrets must be supplied via `.env` (gitignored) locally or via the Render d
 ## Database Migrations & Seeding
 
 - **Migrations run automatically on every server startup** via `runMigrations(db)` inside `server/src/index.js` and are idempotent (`schema_migrations` table).
-- **Seeding does NOT run automatically on startup** (except creating `demo` when the demo simulator is enabled). Run `npm run seed` deliberately once against a fresh database to populate all 4 simulated T20 matches (`demo`, `ind-vs-aus-t20-live`, `eng-vs-sa-t20-upcoming`, and completed archive fixture `nz-vs-pak-t20-completed`).
+- **Seeding runs idempotently on server startup** (`seedDatabase(db)` inside `server/src/index.js`) so ephemeral filesystems (such as Render Free `/tmp/krikbuzz.sqlite`) always come back with all 4 simulated T20 matches (`demo`, `ind-vs-aus-t20-live`, `eng-vs-sa-t20-upcoming`, and completed archive fixture `nz-vs-pak-t20-completed`). You can also run `npm run seed` manually.
 - SQLite runs with `journal_mode = WAL`, `foreign_keys = ON`, `busy_timeout = 5000`, and `synchronous = NORMAL`.
 
 ---
@@ -142,7 +144,7 @@ All secrets must be supplied via `.env` (gitignored) locally or via the Render d
 - `GET /api/auth/me` / `POST /api/auth/logout` (stateless)
 - `POST /api/auth/ws-ticket` → Bearer auth → `200 { ticket, expiresInSeconds, expiresAt }` (user-rate-limited, `30s`, single-use)
 - `GET /api/matches` / `GET /api/matches/:id`
-- `GET /api/matches/:id/balls?since=<seq>&limit=<1..500>`
+- `GET /api/matches/:id/balls?since=<seq>&limit=<1..10000>[&currentCycle=1]` (reads append-only `match_events` so past `demo` cycles remain available; default `limit = 10000`; `?currentCycle=1` filters to the active cycle)
 - `GET /api/matches/:id/analytics`
 - `GET /api/matches/:id/commentary?sinceSeq=<seq>&limit=<1..100>`
 - `GET /api/matches/:id/summaries` / `GET /api/matches/:id/innings/:inningsNumber/summary`
@@ -167,7 +169,7 @@ All secrets must be supplied via `.env` (gitignored) locally or via the Render d
 
 ## AI Features & Guardrails
 
-- **Async AI Commentary** — Triggered after a delivery commits on a bounded in-memory worker queue (`maxConcurrency: 2`, `maxQueueSize: 100`, `maxAttempts: 2`) with startup crash recovery across persisted deliveries and a `30s` HTTP `429` cooldown circuit breaker. Deterministic fallback commentary is always persisted and shown immediately while AI commentary generates asynchronously. Automated AI commentary skips `demo` by default so interactive chat, Ask Match, and manual matches retain full provider headroom.
+- **Async AI Commentary** — Triggered after a delivery commits on a bounded in-memory worker queue (`maxConcurrency: 2`, `maxQueueSize: 100`, `maxAttempts: 2`) with a `30s` HTTP `429` cooldown circuit breaker. Historical backfill on startup is disabled (`runRecovery: false`) to protect free-tier quota. For the looping `demo` match, commentary is **viewer-aware, daily-capped (`120/day`), and batched** (1 Gemini call covers up to 30 waiting balls every `60s`; `0` calls when nobody is watching `demo`). Deterministic fallback commentary always displays immediately.
 - **AI Innings Summary (3 Highlights)** — Automatically triggered on `innings_change` and `match_completed` events using a bounded, deterministic SQLite snapshot (batting, bowling, partnerships, fall of wickets, phase splits, over progression). Strict server-side validation enforces **exact length `3`**, distinct headlines, verbatim `evidenceAllowlist` keys, over bounds, and innings run/wicket numeric sanity checks. Supports bounded `429` cooldown retry, immutable `completed` rows, and deliberate admin-only retry (`attempts` preserved for auditability).
 - **Chat Moderation (Fail-Closed)** — Every chat POST passes Gemini moderation *outside* SQLite transactions before insertion. Rejected messages (`422`) are never stored. Missing config, timeouts, safety errors, or malformed verdicts fail closed with `503`.
 - **Grounded Ask Match** — Uses a bounded SQLite read snapshot and strict server-side citation allowlist validation, answering strictly from stored facts and refusing unsupported questions.
@@ -223,7 +225,7 @@ Because SQLite runs in **WAL mode**, do **not** copy only the `.sqlite` file whi
 # Lint both server and client
 npm run lint
 
-# Run isolated server test suite (122/122 passing across 26 suites; uses :memory: / os.tmpdir() — never touches server/data/)
+# Run isolated server test suite (123/123 passing across 26 suites; uses :memory: / os.tmpdir() — never touches server/data/)
 npm test
 
 # Run isolated 50-client WebSocket latency & reconnect replay benchmark
@@ -242,15 +244,15 @@ Executed via `node server/scripts/benchmark-ws.js` against an isolated in-memory
 | Live frames measured | `800` |
 | Replayed frames verified | `100` (`replayed: true`) |
 | Sequence gaps / duplicates / missing | `0` / `0` / `0` |
-| Fanout latency (min / avg / p50) | `3.76 ms` / `5.68 ms` / `5.12 ms` |
-| Fanout latency (p95 / p99 / max) | `8.81 ms` / `9.38 ms` / `9.56 ms` |
+| Fanout latency (min / avg / p50) | `4.01 ms` / `6.46 ms` / `6.14 ms` |
+| Fanout latency (p95 / p99 / max) | `10.56 ms` / `11.28 ms` / `11.65 ms` |
 | `< 1000 ms` SLA | **PASS** |
 
 ---
 
 ## Evaluator Demo Walkthrough (15–20 Minutes)
 
-1. **Matches Slate (2 min):** Open `/` in Light mode, toggle **Dark** theme, verify zero flash on refresh, and confirm all 3 seeded fixtures are labeled **Simulated**.
+1. **Matches Slate (2 min):** Open `/` in Light mode, toggle **Dark** theme (animated sun/moon + floodlights), verify zero flash on refresh, and confirm all 4 seeded fixtures are labeled **Simulated**.
 2. **Auth & RBAC (3 min):** Register a new **fan** account on `/auth`. Open a live match and confirm Admin Controls are hidden. Sign out and sign in as the configured bootstrap **admin** to verify Start/Simulate controls appear.
 3. **Live Match & Ordered Replay (4 min):** Open the live match in a second incognito window. As admin, simulate a few legal balls, a wide/no-ball, and a wicket. Watch the second window update live, refresh the page, and confirm zero missing or duplicate deliveries in the ball feed and accurate scorecard/overs/free-hit indicators.
 4. **Predictions & Leaderboard (4 min):** As a **fan**, open **Predictions**, pick an unstarted over (`0–5`, `6–10`, or `11+`), submit, simulate the first delivery to observe `locked`, complete 6 legal balls to observe `settled`, and open `/leaderboard` to verify ranking, points, streaks, self-row highlight, and independent `Refresh` buttons.

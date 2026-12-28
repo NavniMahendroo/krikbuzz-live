@@ -79,7 +79,7 @@ export function createAuthRouter({
 
   const signupRateLimit = createRateLimiter({
     windowMs: options.rateLimits?.signup?.windowMs ?? 15 * 60 * 1000,
-    maxRequests: options.rateLimits?.signup?.maxRequests ?? 10,
+    maxRequests: options.rateLimits?.signup?.maxRequests ?? 100,
     message: 'Too many signup attempts. Please try again later.',
   })
 

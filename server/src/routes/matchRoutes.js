@@ -28,7 +28,7 @@ const limitQuery = z
   .string()
   .regex(/^\d+$/, 'limit must be a positive integer.')
   .transform((v) => Number(v))
-  .refine((v) => Number.isInteger(v) && v >= 1 && v <= 500, 'limit must be between 1 and 500.')
+  .refine((v) => Number.isInteger(v) && v >= 1 && v <= 10000, 'limit must be between 1 and 10000.')
 
 const commentaryLimitQuery = z
   .string()
@@ -153,6 +153,7 @@ export function createMatchRouter({
   matchEventBus,
   askMatchService,
   inningsSummaryWorker,
+  markMatchViewed,
   tryAuthenticateUserId,
   requireAuth,
   requireRole,
@@ -193,6 +194,7 @@ export function createMatchRouter({
       return
     }
     const detail = getMatchDetail(db, parsedId.data)
+    markMatchViewed?.(parsedId.data)
     res.status(200).json(detail)
   })
 
@@ -372,7 +374,7 @@ export function createMatchRouter({
       since = parsedSince.data
     }
 
-    let limit = 100
+    let limit = 10000
     if (req.query.limit !== undefined) {
       const parsedLimit = limitQuery.safeParse(req.query.limit)
       if (!parsedLimit.success) {
@@ -382,7 +384,10 @@ export function createMatchRouter({
       limit = parsedLimit.data
     }
 
-    const page = getBallsSince(db, parsedId.data, { since, limit })
+    const currentCycleOnly =
+      req.query.currentCycle === '1' || req.query.currentCycle === 'true'
+    const page = getBallsSince(db, parsedId.data, { since, limit, currentCycleOnly })
+    markMatchViewed?.(parsedId.data)
     res.status(200).json(page)
   })
 

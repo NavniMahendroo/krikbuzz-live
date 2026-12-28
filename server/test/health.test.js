@@ -44,7 +44,7 @@ describe('Express app baseline endpoints', () => {
     assert.equal(body.status, 'ready')
     assert.equal(body.database.ok, true)
     assert.equal(body.database.foreignKeys, true)
-    assert.equal(body.migrations.currentVersion, '002_innings_summaries.sql')
+    assert.equal(body.migrations.currentVersion, '003_demo_cycles_and_history.sql')
   })
 
   it('returns 404 JSON for unknown /api routes', async () => {

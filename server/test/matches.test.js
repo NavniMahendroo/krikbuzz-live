@@ -163,7 +163,7 @@ describe('Match APIs, simulation, transactions, pagination & seed fixture', () =
     }
 
     // Invalid query parameters and unknown match
-    for (const qs of ['since=-1', 'since=abc', 'since=1.5', 'limit=0', 'limit=501']) {
+    for (const qs of ['since=-1', 'since=abc', 'since=1.5', 'limit=0', 'limit=10001']) {
       const bad = await fetch(`${baseUrl}/api/matches/${COMPLETED_FIXTURE_MATCH_ID}/balls?${qs}`)
       assert.equal(bad.status, 400)
     }

@@ -54,6 +54,7 @@ async function fetchAllBallsSince(matchId, startSince = 0, { signal } = {}) {
     const page = await matchesApi.balls(matchId, {
       since,
       limit: BALL_PAGE_LIMIT,
+      currentCycle: true,
       signal,
     })
     const batch = Array.isArray(page?.balls) ? page.balls : []

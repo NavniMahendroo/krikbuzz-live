@@ -145,6 +145,7 @@ async function start() {
       config,
     })
     wsServer.attach(server)
+    app.locals.setWsViewerCheck?.((matchId) => wsServer.hasActiveClients(matchId))
 
     server.on('error', (err) => {
       if (shuttingDown) {

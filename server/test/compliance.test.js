@@ -298,4 +298,71 @@ describe('Competition contract compliance: WS ball type, match leaderboard, demo
     sim.tick()
     assert.equal(sim.getStats().ticks, countAtStop)
   })
+
+  it('preserves /balls history across demo cycles, allows predicting the same over in a new cycle, and allows >10 signups per 15m', async () => {
+    const { baseUrl, db } = await setupServer()
+
+    // 1. Default signup rate limit (100/15m) allows 12 rapid signups cleanly
+    let fanToken = null
+    for (let i = 1; i <= 12; i++) {
+      const r = await fetch(`${baseUrl}/api/auth/signup`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: `rapid${i}@krikbuzz.test`,
+          name: `Rapid Fan ${i}`,
+          password: 'Password123!',
+        }),
+      })
+      assert.equal(r.status, 201)
+      if (i === 1) fanToken = (await r.json()).token
+    }
+
+    // 2. Cycle 1 prediction on Over 1 succeeds; duplicate in same cycle returns 409
+    const p1 = await fetch(`${baseUrl}/api/matches/${DEMO_MATCH_ID}/predictions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${fanToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ innings: 1, over: 1, bucket: '6-10' }),
+    })
+    assert.equal(p1.status, 201)
+    const pDup = await fetch(`${baseUrl}/api/matches/${DEMO_MATCH_ID}/predictions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${fanToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ innings: 1, over: 1, bucket: '0-5' }),
+    })
+    assert.equal(pDup.status, 409)
+
+    // Record 2 balls in Cycle 1 then restart into Cycle 2
+    recordDelivery(db, DEMO_MATCH_ID, { mode: 'manual', runsBatter: 4 })
+    recordDelivery(db, DEMO_MATCH_ID, { mode: 'manual', runsBatter: 6 })
+    restartDemoMatchCycle(db, DEMO_MATCH_ID, { tossWinnerSide: 'B', tossDecision: 'bat' })
+
+    // 3. Cycle 2 prediction on Over 1 SUCCEEDS (201) instead of hitting 409!
+    const pCycle2 = await fetch(`${baseUrl}/api/matches/${DEMO_MATCH_ID}/predictions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${fanToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ innings: 1, over: 1, bucket: '11+' }),
+    })
+    assert.equal(pCycle2.status, 201)
+    assert.equal((await pCycle2.json()).prediction.cycleNumber, 2)
+
+    // Record 1 ball in Cycle 2
+    recordDelivery(db, DEMO_MATCH_ID, { mode: 'manual', runsBatter: 1 })
+
+    // 4. Default /balls returns ALL 3 balls across BOTH cycles; ?currentCycle=1 returns only Cycle 2's 1 ball
+    const allRes = await fetch(`${baseUrl}/api/matches/${DEMO_MATCH_ID}/balls?since=0`)
+    assert.equal(allRes.status, 200)
+    const allBody = await allRes.json()
+    assert.equal(allBody.balls.length, 3)
+    assert.deepEqual(
+      allBody.balls.map((b) => b.cycleNumber),
+      [1, 1, 2],
+    )
+
+    const curRes = await fetch(`${baseUrl}/api/matches/${DEMO_MATCH_ID}/balls?since=0&currentCycle=1`)
+    assert.equal(curRes.status, 200)
+    const curBody = await curRes.json()
+    assert.equal(curBody.balls.length, 1)
+    assert.equal(curBody.balls[0].cycleNumber, 2)
+  })
 })

@@ -386,7 +386,7 @@ describe('WebSocket authentication, Origin validation & input checks', () => {
       (err) => err.statusCode === 400,
     )
 
-    // Production rejects missing Origin and arbitrary Origin; multi-origin works identically for HTTP CORS & WS
+    // Production accepts missing Origin (non-browser CLI/test clients) while rejecting arbitrary/evil Origins
     await harness.close()
     harness = await createWsHarness({
       envOverrides: {
@@ -395,10 +395,10 @@ describe('WebSocket authentication, Origin validation & input checks', () => {
         CLIENT_ORIGIN: 'https://krikbuzz.example.com/, https://admin.example.com',
       },
     })
-    await assert.rejects(
-      () => connectWs(`${harness.wsUrl}?matchId=${LIVE_MATCH_ID}`).opened,
-      (err) => err.statusCode === 403,
-    )
+    const noOriginOk = connectWs(`${harness.wsUrl}?matchId=${LIVE_MATCH_ID}`)
+    await noOriginOk.opened
+    await noOriginOk.waitForMessage((m) => m.type === 'replay_complete')
+    await noOriginOk.close()
     await assert.rejects(
       () => connectWs(`${harness.wsUrl}?matchId=${LIVE_MATCH_ID}`, { Origin: 'https://attacker.example.com' }).opened,
       (err) => err.statusCode === 403,
